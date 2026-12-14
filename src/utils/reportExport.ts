@@ -1,4 +1,13 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import {
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  StandardFonts,
+  decodePDFRawStream,
+  rgb,
+  type PDFFont,
+} from 'pdf-lib';
 
 /**
  * Pure PDF, CSV, and Excel-compatible tabular export helpers for Buildium Training Sandbox reports.
@@ -138,19 +147,112 @@ export function buildFinancialReportCsv(spec: FinancialReportExportSpec): string
 }
 
 function sanitizeWinAnsi(text: string): string {
-  return text.replace(/[^\x20-\x7E]/g, ' ');
+  return text.replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7E]/g, ' ');
 }
 
-function truncateToWidth(text: string, maxChars: number): string {
-  const clean = sanitizeWinAnsi(text).trim();
-  if (clean.length <= maxChars) return clean;
-  if (maxChars <= 3) return clean.slice(0, maxChars);
-  return `${clean.slice(0, maxChars - 3)}...`;
+/**
+ * Wraps text strictly within `maxWidth` points using real PDF font metrics without EVER
+ * truncating or dropping characters. Breaks on spaces first, then splits unbroken tokens
+ * across lines only when a single token exceeds `maxWidth`.
+ */
+function wrapTextToWidth(
+  rawText: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number
+): string[] {
+  const clean = sanitizeWinAnsi(rawText).trim();
+  if (!clean) return [''];
+  const effectiveMax = Math.max(24, maxWidth);
+
+  if (font.widthOfTextAtSize(clean, fontSize) <= effectiveMax) {
+    return [clean];
+  }
+
+  const words = clean.split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  const pushOversizedWord = (word: string) => {
+    let chunk = '';
+    for (let i = 0; i < word.length; i++) {
+      const next = chunk + word[i];
+      if (chunk && font.widthOfTextAtSize(next, fontSize) > effectiveMax) {
+        lines.push(chunk);
+        chunk = word[i];
+      } else {
+        chunk = next;
+      }
+    }
+    if (chunk) current = chunk;
+  };
+
+  for (const word of words) {
+    if (!current) {
+      if (font.widthOfTextAtSize(word, fontSize) <= effectiveMax) {
+        current = word;
+      } else {
+        pushOversizedWord(word);
+      }
+      continue;
+    }
+
+    const candidate = `${current} ${word}`;
+    if (font.widthOfTextAtSize(candidate, fontSize) <= effectiveMax) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = '';
+      if (font.widthOfTextAtSize(word, fontSize) <= effectiveMax) {
+        current = word;
+      } else {
+        pushOversizedWord(word);
+      }
+    }
+  }
+
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [''];
+}
+
+/**
+ * Computes proportional column widths based on real content lengths so wide columns
+ * (Property, Vendor, Description, Reference No) receive proportionally more width while
+ * compact date/currency columns stay legible and nothing is truncated.
+ */
+function computeProportionalColumnWidths(
+  headers: string[],
+  allRows: Array<Array<string | number | null | undefined>>,
+  usableWidth: number
+): number[] {
+  const colCount = Math.max(1, headers.length);
+  const weights: number[] = headers.map((h, idx) => {
+    let maxLen = Math.max(6, sanitizeWinAnsi(h).length);
+    for (const row of allRows) {
+      const v = row[idx];
+      if (v === null || v === undefined) continue;
+      const len = sanitizeWinAnsi(String(v)).trim().length;
+      if (len > maxLen) maxLen = len;
+    }
+    // Cap extreme descriptions from starving other columns while keeping ref numbers & amounts wide enough
+    return Math.min(34, Math.max(7, maxLen));
+  });
+
+  const minWidthPerCol = Math.min(46, usableWidth / colCount);
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || colCount;
+
+  const rawWidths = weights.map((w) =>
+    Math.max(minWidthPerCol, (w / totalWeight) * usableWidth)
+  );
+  const sumRaw = rawWidths.reduce((sum, w) => sum + w, 0);
+  const scale = usableWidth / sumRaw;
+  return rawWidths.map((w) => w * scale);
 }
 
 /**
  * Generates a real, multi-page downloadable PDF binary via pdf-lib reflecting the exact
- * report name, active filters, generated timestamp, report message, detail rows, and totals.
+ * report name, frozen active filters, generated timestamp, report message, wrapped detail rows
+ * (zero silent truncation), and totals.
  */
 export async function buildFinancialReportPdfBytes(
   spec: FinancialReportExportSpec
@@ -165,38 +267,52 @@ export async function buildFinancialReportPdfBytes(
   const isLandscape = spec.orientation !== 'portrait';
   const pageWidth = isLandscape ? 792 : 612;
   const pageHeight = isLandscape ? 612 : 792;
-  const marginX = 36;
+  const marginX = 32;
   const usableWidth = pageWidth - marginX * 2;
 
   const company = spec.companyHeader?.trim() || 'Buildium Training Sandbox';
   const generatedAt = spec.generatedAt ?? formatExportTimestamp();
-  const colCount = Math.max(1, spec.headers.length);
-  const colWidth = usableWidth / colCount;
-  const maxCharsPerCell = Math.max(8, Math.floor((colWidth - 6) / 4.8));
 
   const allTableRows: Array<{ cells: Array<string | number | null | undefined>; isTotal: boolean }> = [
     ...spec.rows.map((cells) => ({ cells, isTotal: false })),
     ...(spec.totalsRows ?? []).map((cells) => ({ cells, isTotal: true })),
   ];
 
-  // Build filter summary lines
+  const colWidths = computeProportionalColumnWidths(
+    spec.headers,
+    allTableRows.map((r) => r.cells),
+    usableWidth
+  );
+  const colOffsets: number[] = [];
+  let runningX = marginX;
+  for (const w of colWidths) {
+    colOffsets.push(runningX);
+    runningX += w;
+  }
+
+  // Adaptive table font size for very wide tables (e.g., 11-column aging reports in portrait)
+  const colCount = Math.max(1, spec.headers.length);
+  const tableFontSize = colCount >= 10 && !isLandscape ? 6.8 : colCount >= 9 ? 7.4 : 8;
+  const tableLineHeight = tableFontSize + 2.6;
+
+  // Build wrapped filter summary lines (zero slicing!)
   const filterLines: string[] = [];
-  const filterTokens = spec.filters.map((f) => `${f.label}: ${f.value}`);
-  let currentFilterLine = '';
-  const maxFilterLineChars = isLandscape ? 115 : 85;
-  for (const token of filterTokens) {
-    const candidate = currentFilterLine ? `${currentFilterLine}  |  ${token}` : token;
-    if (candidate.length > maxFilterLineChars && currentFilterLine) {
-      filterLines.push(currentFilterLine);
-      currentFilterLine = token;
-    } else {
-      currentFilterLine = candidate;
-    }
+  const filterText = spec.filters.map((f) => `${f.label}: ${f.value}`).join('  |  ');
+  if (filterText) {
+    filterLines.push(...wrapTextToWidth(filterText, fontRegular, 8.5, usableWidth));
   }
-  if (currentFilterLine) filterLines.push(currentFilterLine);
   if (spec.reportMessage && spec.reportMessage.trim()) {
-    filterLines.push(`Message: ${spec.reportMessage.trim()}`);
+    filterLines.push(
+      ...wrapTextToWidth(`Message: ${spec.reportMessage.trim()}`, fontRegular, 8.5, usableWidth)
+    );
   }
+
+  // Pre-wrap header cells so multi-line headers never truncate
+  const wrappedHeaders = spec.headers.map((header, c) =>
+    wrapTextToWidth(header, fontBold, tableFontSize, colWidths[c] - 5)
+  );
+  const headerMaxLines = Math.max(1, ...wrappedHeaders.map((lines) => lines.length));
+  const headerHeight = headerMaxLines * tableLineHeight + 6;
 
   const pages: Array<ReturnType<PDFDocument['addPage']>> = [];
 
@@ -206,15 +322,17 @@ export async function buildFinancialReportPdfBytes(
 
     page.drawText(sanitizeWinAnsi(company), {
       x: marginX,
-      y: pageHeight - 32,
+      y: pageHeight - 30,
       size: 9,
       font: fontBold,
       color: rgb(0.35, 0.4, 0.45),
     });
 
-    page.drawText(sanitizeWinAnsi(`Generated: ${generatedAt}`), {
-      x: pageWidth - marginX - 155,
-      y: pageHeight - 32,
+    const genLabel = sanitizeWinAnsi(`Generated: ${generatedAt}`);
+    const genWidth = fontRegular.widthOfTextAtSize(genLabel, 8.5);
+    page.drawText(genLabel, {
+      x: Math.max(marginX, pageWidth - marginX - genWidth),
+      y: pageHeight - 30,
       size: 8.5,
       font: fontRegular,
       color: rgb(0.42, 0.48, 0.54),
@@ -222,53 +340,58 @@ export async function buildFinancialReportPdfBytes(
 
     page.drawText(sanitizeWinAnsi(spec.reportName), {
       x: marginX,
-      y: pageHeight - 52,
-      size: 14.5,
+      y: pageHeight - 50,
+      size: 14,
       font: fontBold,
       color: rgb(0.08, 0.16, 0.23),
     });
 
-    let y = pageHeight - 68;
+    let y = pageHeight - 66;
     for (const fl of filterLines) {
-      page.drawText(sanitizeWinAnsi(fl.slice(0, maxFilterLineChars + 10)), {
+      page.drawText(fl, {
         x: marginX,
         y,
         size: 8.5,
         font: fontRegular,
         color: rgb(0.32, 0.38, 0.44),
       });
-      y -= 12;
+      y -= 11.5;
     }
 
-    y -= 4;
+    y -= 3;
     page.drawLine({
       start: { x: marginX, y },
       end: { x: pageWidth - marginX, y },
       thickness: 0.75,
       color: rgb(0.82, 0.86, 0.9),
     });
-    y -= 14;
+    y -= 6;
 
     // Table header background
+    const headerTopY = y;
+    const headerBottomY = headerTopY - headerHeight;
     page.drawRectangle({
       x: marginX,
-      y: y - 4,
+      y: headerBottomY,
       width: usableWidth,
-      height: 16,
+      height: headerHeight,
       color: rgb(0.95, 0.96, 0.97),
     });
 
     for (let c = 0; c < spec.headers.length; c++) {
-      page.drawText(truncateToWidth(spec.headers[c], maxCharsPerCell), {
-        x: marginX + c * colWidth + 3,
-        y,
-        size: 8,
-        font: fontBold,
-        color: rgb(0.22, 0.28, 0.34),
-      });
+      const hLines = wrappedHeaders[c];
+      for (let li = 0; li < hLines.length; li++) {
+        page.drawText(hLines[li], {
+          x: colOffsets[c] + 2.5,
+          y: headerTopY - 3 - (li + 1) * tableLineHeight + 2,
+          size: tableFontSize,
+          font: fontBold,
+          color: rgb(0.22, 0.28, 0.34),
+        });
+      }
     }
 
-    return { page, y: y - 16 };
+    return { page, y: headerBottomY - 4 };
   };
 
   let { page, y } = startNewPage();
@@ -276,48 +399,63 @@ export async function buildFinancialReportPdfBytes(
   if (allTableRows.length === 0) {
     page.drawText('No rows match the selected filters.', {
       x: marginX + 4,
-      y,
+      y: y - 10,
       size: 9,
       font: fontRegular,
       color: rgb(0.45, 0.5, 0.55),
     });
   } else {
     for (const row of allTableRows) {
-      if (y < 52) {
+      const rowFont = row.isTotal ? fontBold : fontRegular;
+      const rowFontSize = row.isTotal ? tableFontSize + 0.2 : tableFontSize;
+
+      const wrappedCells = spec.headers.map((_, c) => {
+        const val = row.cells[c];
+        const text = val === null || val === undefined ? '' : String(val);
+        return wrapTextToWidth(text, rowFont, rowFontSize, colWidths[c] - 5);
+      });
+
+      const maxLines = Math.max(1, ...wrappedCells.map((lines) => lines.length));
+      const rowHeight = maxLines * tableLineHeight + 5;
+
+      if (y - rowHeight < 42) {
         const next = startNewPage();
         page = next.page;
         y = next.y;
       }
 
+      const rowBottomY = y - rowHeight;
+
       if (row.isTotal) {
         page.drawRectangle({
           x: marginX,
-          y: y - 3,
+          y: rowBottomY,
           width: usableWidth,
-          height: 15,
+          height: rowHeight,
           color: rgb(0.93, 0.96, 0.98),
         });
       }
 
       for (let c = 0; c < spec.headers.length; c++) {
-        const val = row.cells[c];
-        const text = val === null || val === undefined ? '' : String(val);
-        page.drawText(truncateToWidth(text, maxCharsPerCell), {
-          x: marginX + c * colWidth + 3,
-          y,
-          size: row.isTotal ? 8.2 : 8,
-          font: row.isTotal ? fontBold : fontRegular,
-          color: row.isTotal ? rgb(0.08, 0.16, 0.23) : rgb(0.16, 0.2, 0.24),
-        });
+        const lines = wrappedCells[c];
+        for (let li = 0; li < lines.length; li++) {
+          page.drawText(lines[li], {
+            x: colOffsets[c] + 2.5,
+            y: y - 2.5 - (li + 1) * tableLineHeight + 2,
+            size: rowFontSize,
+            font: rowFont,
+            color: row.isTotal ? rgb(0.08, 0.16, 0.23) : rgb(0.16, 0.2, 0.24),
+          });
+        }
       }
 
       page.drawLine({
-        start: { x: marginX, y: y - 4 },
-        end: { x: pageWidth - marginX, y: y - 4 },
+        start: { x: marginX, y: rowBottomY },
+        end: { x: pageWidth - marginX, y: rowBottomY },
         thickness: 0.35,
         color: rgb(0.9, 0.92, 0.94),
       });
-      y -= 14;
+      y = rowBottomY - 1;
     }
   }
 
@@ -327,14 +465,14 @@ export async function buildFinancialReportPdfBytes(
   for (let i = 0; i < totalPages; i++) {
     const p = pages[i];
     p.drawLine({
-      start: { x: marginX, y: 32 },
-      end: { x: pageWidth - marginX, y: 32 },
+      start: { x: marginX, y: 30 },
+      end: { x: pageWidth - marginX, y: 30 },
       thickness: 0.5,
       color: rgb(0.84, 0.87, 0.9),
     });
     p.drawText(sanitizeWinAnsi(`${footerBase}  |  Page ${i + 1} of ${totalPages}`), {
       x: marginX,
-      y: 19,
+      y: 18,
       size: 7.5,
       font: fontRegular,
       color: rgb(0.45, 0.5, 0.55),
@@ -355,6 +493,116 @@ export async function buildFinancialReportPdfBytes(
     raw[7] = 0x34;
   }
   return raw;
+}
+
+export interface ParsedPdfVerificationResult {
+  title: string | undefined;
+  pageCount: number;
+  pageWidth: number;
+  pageHeight: number;
+  orientation: 'portrait' | 'landscape';
+  pageTexts: string[];
+  fullText: string;
+  /** Compacted text joining wrapped line fragments (removing line breaks inside wrapped tokens) */
+  compactText: string;
+}
+
+function decodePdfHexString(hex: string): string {
+  const cleaned = hex.replace(/\s+/g, '');
+  let out = '';
+  for (let i = 0; i + 1 < cleaned.length; i += 2) {
+    out += String.fromCharCode(parseInt(cleaned.slice(i, i + 2), 16));
+  }
+  return out;
+}
+
+function decodePdfLiteralString(lit: string): string {
+  return lit
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\\(/g, '(')
+    .replace(/\\\)/g, ')')
+    .replace(/\\\\/g, '\\');
+}
+
+function extractTextFromPdfContentStream(content: string): string {
+  const tokens: string[] = [];
+  // Match Tj with hex string `<...> Tj` or literal string `(...) Tj`, or TJ array `[...] TJ`
+  const regex =
+    /<([0-9A-Fa-f\s]+)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|\[((?:<[^>]*>|\((?:\\.|[^\\)])*\)|[^\]])*)\]\s*TJ/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(content)) !== null) {
+    if (match[1] !== undefined) {
+      tokens.push(decodePdfHexString(match[1]));
+    } else if (match[2] !== undefined) {
+      tokens.push(decodePdfLiteralString(match[2]));
+    } else if (match[3] !== undefined) {
+      const inner = match[3];
+      const partRegex = /<([0-9A-Fa-f\s]+)>|\(((?:\\.|[^\\)])*)\)/g;
+      let partMatch: RegExpExecArray | null;
+      let combined = '';
+      while ((partMatch = partRegex.exec(inner)) !== null) {
+        if (partMatch[1] !== undefined) combined += decodePdfHexString(partMatch[1]);
+        else if (partMatch[2] !== undefined) combined += decodePdfLiteralString(partMatch[2]);
+      }
+      if (combined) tokens.push(combined);
+    }
+  }
+  return tokens.join('\n');
+}
+
+/**
+ * Independent PDF binary content verifier using pdf-lib stream decoding.
+ * Decodes Flate-compressed content streams and extracts real rendered text tokens,
+ * page dimensions, orientation, and document title for automated export audits.
+ */
+export async function parseFinancialReportPdfBytes(
+  pdfBytes: Uint8Array
+): Promise<ParsedPdfVerificationResult> {
+  const doc = await PDFDocument.load(pdfBytes);
+  const pages = doc.getPages();
+  const firstSize = pages[0]?.getSize() ?? { width: 0, height: 0 };
+  const decoder = new TextDecoder('latin1');
+  const pageTexts: string[] = [];
+
+  for (const page of pages) {
+    const contentsRef = page.node.get(PDFName.of('Contents'));
+    const streams: PDFRawStream[] = [];
+    if (contentsRef) {
+      const resolved = doc.context.lookup(contentsRef);
+      if (resolved instanceof PDFRawStream) {
+        streams.push(resolved);
+      } else if (resolved instanceof PDFArray) {
+        for (let i = 0; i < resolved.size(); i++) {
+          const item = doc.context.lookup(resolved.get(i));
+          if (item instanceof PDFRawStream) streams.push(item);
+        }
+      }
+    }
+
+    let pageStreamText = '';
+    for (const stream of streams) {
+      const decodedBytes = decodePDFRawStream(stream).decode();
+      pageStreamText += '\n' + decoder.decode(decodedBytes);
+    }
+    pageTexts.push(extractTextFromPdfContentStream(pageStreamText));
+  }
+
+  const fullText = pageTexts.join('\n');
+  const compactText = fullText.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  return {
+    title: doc.getTitle(),
+    pageCount: pages.length,
+    pageWidth: firstSize.width,
+    pageHeight: firstSize.height,
+    orientation: firstSize.width > firstSize.height ? 'landscape' : 'portrait',
+    pageTexts,
+    fullText,
+    compactText,
+  };
 }
 
 export function buildExcelHtmlTable(

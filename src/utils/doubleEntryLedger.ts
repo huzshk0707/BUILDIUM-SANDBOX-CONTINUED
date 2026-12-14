@@ -9,10 +9,24 @@ import type {
 } from '../types/domain';
 import { getExpenseAccountName } from './accounting';
 import { getBillPayments, isAuthoritativePostingBill } from './billPayments';
-import { parseUsDate } from './ledger';
+import { isValidUsDate, parseUsDate } from './ledger';
+import {
+  resolveScenarioContext,
+  type ScenarioAccountingContext,
+} from './scenarioAccounting';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+export function isCashAssetAccount(accountId: string): boolean {
+  return (
+    accountId === 'asset-trust-cash' ||
+    accountId === 'asset-sec-dep-cash' ||
+    accountId === 'asset-undeposited-funds' ||
+    accountId.startsWith('asset-bank-') ||
+    accountId.startsWith('asset-cash')
+  );
 }
 
 export type AccountCategory = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
@@ -392,11 +406,19 @@ export function buildDoubleEntryJournal(input: {
   bankTransactions: BankTransaction[];
   bankDeposits?: BankDeposit[];
   includeSampleBaseline?: boolean;
+  scenarioContext?: ScenarioAccountingContext;
 }): JournalEntry[] {
   const entries: JournalEntry[] = [];
-  const includeBaseline = input.includeSampleBaseline ?? true;
+  const ctx = resolveScenarioContext(input.scenarioContext, input.includeSampleBaseline);
 
-  if (includeBaseline && input.properties.some((p) => p.id === 'prop-sample')) {
+  if (ctx.openingJournalEntries.length > 0) {
+    entries.push(...ctx.openingJournalEntries);
+  }
+
+  if (
+    ctx.includeLegacySampleNovemberBaseline &&
+    input.properties.some((p) => p.id === 'prop-sample')
+  ) {
     entries.push(...buildReconstructedSamplePropertyJournalEntries());
   }
 
@@ -461,7 +483,38 @@ export function buildDoubleEntryJournal(input: {
           lines,
         });
       } else if (tx.type === 'payment') {
-        // Payment lands in Undeposited Funds (Asset) on receipt date
+        if (tx.entryKind === 'credit') {
+          // Non-cash tenant credit: reduces Accounts Receivable and posts contra-income on Accrual only.
+          // NEVER posts to Undeposited Funds and NEVER creates cash-basis income or cash movement.
+          entries.push({
+            id: `je-lease-credit-accrual-${lease.id}-${tx.id}`,
+            date: tx.date,
+            propertyId: lease.propertyId,
+            scope: 'property',
+            basis: 'Accrual',
+            source: 'live-lease-payment',
+            memo: tx.memo || 'Tenant non-cash credit (AR reduction)',
+            lines: [
+              {
+                accountId: 'inc-concessions',
+                accountName: 'Rent Concessions & Credits',
+                category: 'income',
+                debit: absAmt,
+                credit: 0,
+              },
+              {
+                accountId: 'asset-ar',
+                accountName: 'Accounts Receivable',
+                category: 'asset',
+                debit: 0,
+                credit: absAmt,
+              },
+            ],
+          });
+          continue;
+        }
+
+        // Cash payment lands in Undeposited Funds (Asset) on receipt date
         // Cash basis: Dr Undeposited Funds / Cr Income accounts
         entries.push({
           id: `je-lease-pay-cash-${lease.id}-${tx.id}`,
@@ -875,7 +928,33 @@ export function computeBalanceSheetFromJournalEntries(
     liveAccountsPayable?: number;
   }
 ): DoubleEntryBalanceSheetReport {
-  const cutoffMs = parseUsDate(filters.asOfDate);
+  if (filters.asOfDate && !isValidUsDate(filters.asOfDate)) {
+    return {
+      propertyLabel: filters.propertyLabel,
+      asOfDate: filters.asOfDate,
+      basis: filters.basis,
+      assets: [],
+      totalAssets: 0,
+      liabilities: [],
+      totalLiabilities: 0,
+      equity: [],
+      openingBalanceEquity: 0,
+      retainedEarnings: 0,
+      ownerContributions: 0,
+      ownerDistributions: 0,
+      currentPeriodNetIncome: 0,
+      totalEquity: 0,
+      totalLiabilitiesAndEquity: 0,
+      outOfBalanceAmount: 0,
+      isBalanced: true,
+      unbalancedEntries: [],
+      journalEntryCount: 0,
+      liveAccountsReceivable: 0,
+      liveAccountsPayable: 0,
+    };
+  }
+
+  const cutoffMs = filters.asOfDate ? parseUsDate(filters.asOfDate) : 0;
 
   const relevant = journalEntries.filter((je) => {
     if (je.basis !== 'Both' && je.basis !== filters.basis) return false;

@@ -109,3 +109,16 @@ To ensure future phases never repeat the `56f4e74` visual-drift regression or th
   - Visual critique of `docs/screenshots/phase-07/01`–`06` caught header button wrapping and Property filter truncation on `GeneralLedgerPage.tsx`; fixed via responsive filter grid and verified cleanly on re-capture.
   - Verified **127/127 unit tests** (30 suites, `0` fail, `0` skipped), **28/28 Playwright E2E tests** (10 specs, `0` fail, `0` skipped), `0` TypeScript errors, and `0` console/page errors. Phase 8 remains strictly unstarted.
 
+---
+
+## 9. Phase 7.1 Accounting Readiness Gate Status
+
+- **Phase 7.1 Accounting Readiness Gate (`docs/phase-07-1-accounting-readiness-gate.md`):**
+  - Corrected Cash Flow calculations (`trainingAccounting.ts`, `doubleEntryLedger.ts`, `CashFlowReportPage.tsx`, `CashFlowConsolidatedReportPage.tsx`) for custom date validation, real multi-property `'all'` aggregation, dynamic unit & `Property Level` filtering, independently derived opening cash, Accrual-to-Cash working-capital adjustments, Financing/Investing separation, Undeposited Funds deposit reclassification without duplicate income, consecutive-period reconciliation, and preserved November tie-outs (`$6,650.00 -> $8,745.95`).
+  - Decoupled accounting calculations from hardcoded `prop-sample` assumptions via `ScenarioAccountingContext` (`src/utils/scenarioAccounting.ts`), verified with dual clean scenarios sharing `prop-sample` and zero legacy baseline contamination.
+  - Hardened historical Accounts Receivable allocation (`src/utils/arAllocation.ts`) across all 7 required edge cases (future-charge blocking, backdated payment conflict rejection, explicit `[]` unapplied prepayments, multiple partially paid charges, non-cash credit isolation from cash/P&L/Undeposited Funds, strict invalid-cutoff rejection, and duplicate-payment guards).
+  - Upgraded PDF & CSV report exports (`src/utils/reportExport.ts`, `ReportFilterCard.tsx`, and all financial report pages) with zero-truncation multi-line PDF wrapping, independent `parseFinancialReportPdfBytes` stream verification, frozen run-time filter/message snapshots, and accurate `Excel (.xls)` labeling.
+  - Reconciled `docs/phase-07-visual-coverage-register.md` honestly (296 rows with accurate routes: 74 directly visually compared PNGs vs 222 functional/E2E-only rows) and published the individual 33-exercise Practice Mode matrix.
+  - Verified **141/141 unit tests** (34 suites, `0` fail, `0` skipped), **30/30 Playwright E2E tests** (11 specs, `0` fail, `0` skipped), `0` TypeScript errors, and `0` console/page errors. Phase 8A is cleanly paused pending delivery of `Pam-Phase-8-planning-kit.zip` / original `CC-318.pdf`.
+
+

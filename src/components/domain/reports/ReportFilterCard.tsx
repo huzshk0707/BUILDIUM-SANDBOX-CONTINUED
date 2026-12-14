@@ -113,7 +113,7 @@ export const ReportFilterCard: React.FC<ReportFilterCardProps> = ({
     },
     {
       key: 'excel',
-      label: 'Excel (.xlsx)',
+      label: 'Excel (.xls)',
       testId: 'reports.common.export-option.excel',
       icon: <FileText className="h-4 w-4 text-[#2e7d46]" />,
     },

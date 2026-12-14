@@ -8,6 +8,7 @@ import type {
 import {
   getNextTransactionId,
   getPaymentStatusLabel,
+  isValidUsDate,
   LEASE_ACCOUNTS,
   parseUsDate,
 } from './ledger';
@@ -31,12 +32,20 @@ export interface ChargeBalanceSnapshot {
 
 export interface LeaseArSummary {
   asOfDate: string | null;
+  /** True when caller supplied a non-empty `asOfDate` that failed strict MM/DD/YYYY calendar validation */
+  invalidCutoff: boolean;
   charges: ChargeBalanceSnapshot[];
   openCharges: ChargeBalanceSnapshot[];
   totalCharges: number;
   totalPayments: number;
   totalCredits: number;
+  /** Gross unpaid charge balances prior to subtracting unapplied prepayments/credits */
+  grossOpenReceivables: number;
   totalOpenChargeBalance: number;
+  /** Unapplied cash payments (prepayments/overpayments) tracked separately from non-cash credits */
+  unappliedCashPayments: number;
+  /** Unapplied non-cash tenant credits tracked separately from cash payments */
+  unappliedNonCashCredits: number;
   totalUnappliedAmount: number;
   /** Net receivable balance: totalOpenChargeBalance - totalUnappliedAmount (matches sum of ledger entries) */
   netBalance: number;
@@ -59,7 +68,12 @@ export interface ReceiveTenantPaymentInput {
   memo?: string;
   /** Optional entryKind ('payment' | 'credit'); defaults to 'payment' */
   entryKind?: 'payment' | 'credit';
-  /** Optional explicit charge-level allocations; if omitted, allocates deterministically FIFO oldest charge first */
+  /**
+   * Optional explicit charge-level allocations:
+   * - `undefined` => deterministic FIFO across open charges existing on or before `date`
+   * - `[]` => intentional unapplied prepayment / unapplied credit (does NOT auto-sweep FIFO)
+   * - `[...]` => explicit charge allocations (validated against charges existing on or before `date`)
+   */
   chargeAllocations?: RequestedChargeAllocation[];
   /** Optional explicit account-level fallback allocations (used when lease has no open charges / unapplied prepayment) */
   accountAllocations?: LedgerAllocation[];
@@ -102,74 +116,101 @@ function getChargePrimaryAccount(entry: LeaseTransaction): { accountId: string; 
   };
 }
 
-/**
- * Computes deterministic charge-level accounts receivable balances for a lease as of an optional
- * historical date (`asOfDate`, inclusive).
- *
- * Rules:
- * 1. Only entries on or before `asOfDate` (if provided) are included.
- * 2. Charges are ordered chronologically (oldest first, preserving insertion order for same-day entries).
- * 3. Payments and credits with explicit `chargeAllocations` apply directly to their referenced charges
- *    (up to each charge's remaining unpaid balance, preserving any excess as unapplied).
- * 4. Legacy payments/credits without `chargeAllocations` allocate deterministically FIFO oldest-charge-first
- *    so existing Lesson 5 and historical seed tie-outs remain exact.
- * 5. Any remaining payment/credit amount after all open charges are satisfied is tracked explicitly in
- *    `totalUnappliedAmount`, keeping `netBalance = totalOpenChargeBalance - totalUnappliedAmount`.
- */
-export function computeLeaseChargeBalances(
+interface ChronologicalReplayDetail {
+  summary: LeaseArSummary;
+  paymentShortfalls: Array<{
+    paymentId: string;
+    paymentDate: string;
+    chargeId?: string;
+    requestedAmount: number;
+    availableAmount: number;
+    unappliedAmount: number;
+  }>;
+}
+
+function replayLeaseLedgerChronologically(
   entries: LeaseTransaction[],
   asOfDate?: string
-): LeaseArSummary {
-  const cutoffMs = asOfDate ? parseUsDate(asOfDate) : 0;
+): ChronologicalReplayDetail {
+  const hasAsOf = asOfDate !== undefined && asOfDate !== '';
+  if (hasAsOf && !isValidUsDate(asOfDate)) {
+    return {
+      summary: {
+        asOfDate: asOfDate ?? null,
+        invalidCutoff: true,
+        charges: [],
+        openCharges: [],
+        totalCharges: 0,
+        totalPayments: 0,
+        totalCredits: 0,
+        grossOpenReceivables: 0,
+        totalOpenChargeBalance: 0,
+        unappliedCashPayments: 0,
+        unappliedNonCashCredits: 0,
+        totalUnappliedAmount: 0,
+        netBalance: 0,
+      },
+      paymentShortfalls: [],
+    };
+  }
 
+  const cutoffMs = hasAsOf ? parseUsDate(asOfDate!) : 0;
+
+  // Single-pass chronological ordering:
+  // 1) Strictly by valid timestamp ascending
+  // 2) On the exact same date, charges register BEFORE payments/credits so same-day payments can settle them
+  // 3) Preserve original insertion index within the same date and kind
   const filtered = entries
     .map((entry, index) => ({
       entry,
       index,
       timestamp: parseUsDate(entry.date),
+      kindRank: entry.type === 'charge' ? 0 : 1,
     }))
     .filter((item) => {
-      if (!cutoffMs) return true;
-      return item.timestamp > 0 && item.timestamp <= cutoffMs;
+      if (item.timestamp <= 0) return false;
+      if (hasAsOf && item.timestamp > cutoffMs) return false;
+      return true;
     })
     .sort((a, b) => {
       if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
+      if (a.kindRank !== b.kindRank) return a.kindRank - b.kindRank;
       return a.index - b.index;
     });
 
   const chargeMap = new Map<string, ChargeBalanceSnapshot>();
   const orderedChargeIds: string[] = [];
+  const paymentShortfalls: ChronologicalReplayDetail['paymentShortfalls'] = [];
 
   let totalCharges = 0;
   let totalPayments = 0;
   let totalCredits = 0;
-  let totalUnappliedAmount = 0;
+  let unappliedCashPayments = 0;
+  let unappliedNonCashCredits = 0;
 
-  // First register all charges up to asOfDate in chronological order
   for (const { entry } of filtered) {
-    if (entry.type !== 'charge') continue;
-    const orig = round2(Math.abs(entry.amount));
-    if (orig <= 0) continue;
-    const acct = getChargePrimaryAccount(entry);
-    const snap: ChargeBalanceSnapshot = {
-      chargeId: entry.id,
-      date: entry.date,
-      accountId: acct.accountId,
-      accountName: acct.accountName,
-      memo: entry.memo,
-      originalAmount: orig,
-      allocatedPayments: 0,
-      allocatedCredits: 0,
-      remainingBalance: orig,
-      status: 'Unpaid',
-    };
-    chargeMap.set(entry.id, snap);
-    orderedChargeIds.push(entry.id);
-    totalCharges = round2(totalCharges + orig);
-  }
+    if (entry.type === 'charge') {
+      const orig = round2(Math.abs(entry.amount));
+      if (orig <= 0) continue;
+      const acct = getChargePrimaryAccount(entry);
+      const snap: ChargeBalanceSnapshot = {
+        chargeId: entry.id,
+        date: entry.date,
+        accountId: acct.accountId,
+        accountName: acct.accountName,
+        memo: entry.memo,
+        originalAmount: orig,
+        allocatedPayments: 0,
+        allocatedCredits: 0,
+        remainingBalance: orig,
+        status: 'Unpaid',
+      };
+      chargeMap.set(entry.id, snap);
+      orderedChargeIds.push(entry.id);
+      totalCharges = round2(totalCharges + orig);
+      continue;
+    }
 
-  // Apply payments and credits chronologically
-  for (const { entry } of filtered) {
     if (entry.type !== 'payment') continue;
     const absAmt = round2(Math.abs(entry.amount));
     if (absAmt <= 0) continue;
@@ -183,10 +224,23 @@ export function computeLeaseChargeBalances(
 
     let remainingToApply = absAmt;
 
-    if (Array.isArray(entry.chargeAllocations) && entry.chargeAllocations.length > 0) {
+    // Distinguish explicit `chargeAllocations` (including intentional empty `[]` prepayment!)
+    // from legacy entries where `chargeAllocations === undefined`.
+    if (Array.isArray(entry.chargeAllocations)) {
       for (const link of entry.chargeAllocations) {
         if (remainingToApply <= 0.004) break;
         const target = chargeMap.get(link.chargeId);
+        const available = target ? target.remainingBalance : 0;
+        if (link.amount > available + 0.005) {
+          paymentShortfalls.push({
+            paymentId: entry.id,
+            paymentDate: entry.date,
+            chargeId: link.chargeId,
+            requestedAmount: round2(link.amount),
+            availableAmount: round2(available),
+            unappliedAmount: round2(link.amount - available),
+          });
+        }
         if (!target || target.remainingBalance <= 0.004) continue;
         const applied = round2(Math.min(link.amount, target.remainingBalance, remainingToApply));
         if (applied <= 0) continue;
@@ -198,12 +252,17 @@ export function computeLeaseChargeBalances(
         target.remainingBalance = round2(Math.max(0, target.remainingBalance - applied));
         remainingToApply = round2(Math.max(0, remainingToApply - applied));
       }
-      // Explicit unapplied amount stays unapplied (do not silently sweep onto other charges)
+
+      // Explicit unapplied amount (including explicit `[]` prepayment) stays unapplied — never auto-swept!
       if (remainingToApply > 0.004) {
-        totalUnappliedAmount = round2(totalUnappliedAmount + remainingToApply);
+        if (isCredit) {
+          unappliedNonCashCredits = round2(unappliedNonCashCredits + remainingToApply);
+        } else {
+          unappliedCashPayments = round2(unappliedCashPayments + remainingToApply);
+        }
       }
     } else {
-      // Deterministic FIFO oldest-charge-first allocation for legacy payments without chargeAllocations
+      // Legacy entries without `chargeAllocations`: deterministic FIFO across charges existing on or before entry.date
       const preferredAccountIds = new Set(entry.allocations.map((a) => a.accountId));
       const applyToOrder = (ids: string[]) => {
         for (const chargeId of ids) {
@@ -222,7 +281,6 @@ export function computeLeaseChargeBalances(
         }
       };
 
-      // First match account-aligned charges chronologically, then any remaining open charges chronologically
       if (preferredAccountIds.size > 0) {
         applyToOrder(
           orderedChargeIds.filter((id) => {
@@ -235,7 +293,11 @@ export function computeLeaseChargeBalances(
         applyToOrder(orderedChargeIds);
       }
       if (remainingToApply > 0.004) {
-        totalUnappliedAmount = round2(totalUnappliedAmount + remainingToApply);
+        if (isCredit) {
+          unappliedNonCashCredits = round2(unappliedNonCashCredits + remainingToApply);
+        } else {
+          unappliedCashPayments = round2(unappliedCashPayments + remainingToApply);
+        }
       }
     }
   }
@@ -255,24 +317,55 @@ export function computeLeaseChargeBalances(
   const totalOpenChargeBalance = round2(
     openCharges.reduce((sum, c) => sum + c.remainingBalance, 0)
   );
+  const totalUnappliedAmount = round2(unappliedCashPayments + unappliedNonCashCredits);
   const netBalance = round2(totalOpenChargeBalance - totalUnappliedAmount);
 
   return {
-    asOfDate: asOfDate ?? null,
-    charges,
-    openCharges,
-    totalCharges,
-    totalPayments,
-    totalCredits,
-    totalOpenChargeBalance,
-    totalUnappliedAmount,
-    netBalance,
+    summary: {
+      asOfDate: asOfDate ?? null,
+      invalidCutoff: false,
+      charges,
+      openCharges,
+      totalCharges,
+      totalPayments,
+      totalCredits,
+      grossOpenReceivables: totalOpenChargeBalance,
+      totalOpenChargeBalance,
+      unappliedCashPayments,
+      unappliedNonCashCredits,
+      totalUnappliedAmount,
+      netBalance,
+    },
+    paymentShortfalls,
   };
 }
 
 /**
+ * Computes deterministic charge-level accounts receivable balances for a lease as of an optional
+ * historical date (`asOfDate`, inclusive).
+ *
+ * Rules:
+ * 1. If `asOfDate` is supplied and invalid, fails safely with `invalidCutoff: true` and zero balances
+ *    (never silently falls back to unrestricted!).
+ * 2. Strict single-pass chronological order: a payment or credit on date D can ONLY allocate to charges
+ *    with `charge.date <= D` (future charges are never visible to earlier receipts).
+ * 3. Payments/credits with explicit `chargeAllocations` (including intentional empty `[]` prepayments)
+ *    apply strictly as specified without silent FIFO sweep.
+ * 4. Legacy entries with `chargeAllocations === undefined` allocate deterministically FIFO oldest-charge-first
+ *    among charges existing on or before the payment date.
+ * 5. Gross open receivables, unapplied cash payments, unapplied non-cash credits, and net balance are
+ *    all reported separately while maintaining `netBalance = grossOpenReceivables - totalUnappliedAmount`.
+ */
+export function computeLeaseChargeBalances(
+  entries: LeaseTransaction[],
+  asOfDate?: string
+): LeaseArSummary {
+  return replayLeaseLedgerChronologically(entries, asOfDate).summary;
+}
+
+/**
  * Computes a deterministic FIFO preview of how a payment amount would apply across a lease's
- * open charges as of `asOfDate`.
+ * open charges existing on or before `asOfDate`.
  */
 export function buildDefaultFifoChargeAllocations(
   entries: LeaseTransaction[],
@@ -283,8 +376,15 @@ export function buildDefaultFifoChargeAllocations(
   if (!Number.isFinite(normalized) || normalized <= 0) {
     return { allocations: [], unappliedAmount: 0 };
   }
+  if (asOfDate !== undefined && asOfDate !== '' && !isValidUsDate(asOfDate)) {
+    return { allocations: [], unappliedAmount: 0 };
+  }
 
   const summary = computeLeaseChargeBalances(entries, asOfDate);
+  if (summary.invalidCutoff) {
+    return { allocations: [], unappliedAmount: 0 };
+  }
+
   let remaining = normalized;
   const allocations: ChargeAllocationLink[] = [];
 
@@ -308,8 +408,12 @@ export function buildDefaultFifoChargeAllocations(
 }
 
 /**
- * Validates and constructs an atomic tenant payment or credit transaction with charge-level
- * AR allocations, unapplied credit tracking, wrong-tenant protection, and duplicate-posting guard.
+ * Validates and constructs an atomic tenant payment or non-cash credit transaction with:
+ * - Strict MM/DD/YYYY calendar date validation
+ * - Chronological charge eligibility as of the payment's effective date (blocks allocating to future charges)
+ * - Backdated receipt conflict detection against existing later posted payments/credits
+ * - Intentional unapplied prepayment support (`chargeAllocations: []`)
+ * - Wrong-tenant protection and duplicate-posting guards
  */
 export function validateAndBuildTenantPayment(
   leases: Lease[],
@@ -331,7 +435,8 @@ export function validateAndBuildTenantPayment(
   }
 
   const trimmedDate = input.date.trim();
-  if (!trimmedDate || parseUsDate(trimmedDate) <= 0) {
+  const paymentMs = parseUsDate(trimmedDate);
+  if (!trimmedDate || !isValidUsDate(trimmedDate) || paymentMs <= 0) {
     return { ok: false, error: 'A valid payment date (MM/DD/YYYY) is required.' };
   }
 
@@ -374,8 +479,14 @@ export function validateAndBuildTenantPayment(
     }
   }
 
-  const arSummary = computeLeaseChargeBalances(lease.ledgerEntries);
-  const chargeById = new Map(arSummary.charges.map((c) => [c.chargeId, c]));
+  // Evaluate AR strictly as of the payment's effective date (`trimmedDate`)
+  const arAtPaymentDate = computeLeaseChargeBalances(lease.ledgerEntries, trimmedDate);
+  const chargeByIdAtDate = new Map(arAtPaymentDate.charges.map((c) => [c.chargeId, c]));
+  const allLeaseChargesById = new Map(
+    lease.ledgerEntries
+      .filter((e) => e.type === 'charge')
+      .map((e) => [e.id, e])
+  );
 
   let resolvedChargeAllocs: ChargeAllocationLink[] = [];
   let unappliedAmount = 0;
@@ -402,8 +513,15 @@ export function validateAndBuildTenantPayment(
       }
       seenCharges.add(req.chargeId);
 
-      const target = chargeById.get(req.chargeId);
+      const target = chargeByIdAtDate.get(req.chargeId);
       if (!target) {
+        const futureCharge = allLeaseChargesById.get(req.chargeId);
+        if (futureCharge && parseUsDate(futureCharge.date) > paymentMs) {
+          return {
+            ok: false,
+            error: `Future charge allocation blocked: charge "${req.chargeId}" (${futureCharge.date}) did not exist on payment date ${trimmedDate}.`,
+          };
+        }
         return {
           ok: false,
           error: `Invalid charge target: charge "${req.chargeId}" does not belong to lease "${lease.displayName}".`,
@@ -413,7 +531,7 @@ export function validateAndBuildTenantPayment(
       if (allocAmt > target.remainingBalance + 0.005) {
         return {
           ok: false,
-          error: `Over-allocation blocked: cannot apply $${allocAmt.toFixed(2)} to charge "${req.chargeId}" (remaining balance is $${target.remainingBalance.toFixed(2)}).`,
+          error: `Over-allocation blocked: cannot apply $${allocAmt.toFixed(2)} to charge "${req.chargeId}" (remaining balance as of ${trimmedDate} is $${target.remainingBalance.toFixed(2)}).`,
         };
       }
 
@@ -435,7 +553,8 @@ export function validateAndBuildTenantPayment(
 
     unappliedAmount = round2(Math.max(0, amount - allocatedTotal));
   } else {
-    const fifo = buildDefaultFifoChargeAllocations(lease.ledgerEntries, amount);
+    // FIFO strictly among charges existing on or before `trimmedDate`
+    const fifo = buildDefaultFifoChargeAllocations(lease.ledgerEntries, amount, trimmedDate);
     resolvedChargeAllocs = fifo.allocations;
     unappliedAmount = fifo.unappliedAmount;
   }
@@ -497,6 +616,54 @@ export function validateAndBuildTenantPayment(
     idempotencyKey: input.idempotencyKey,
     depositId: null,
   };
+
+  // Backdated receipt conflict detection:
+  // If any posted payments/credits exist strictly AFTER `trimmedDate`, verify that inserting
+  // this receipt does NOT invalidate or over-allocate any later posted payment's allocations.
+  const laterPayments = lease.ledgerEntries.filter(
+    (e) => e.type === 'payment' && parseUsDate(e.date) > paymentMs
+  );
+  if (laterPayments.length > 0 && resolvedChargeAllocs.length > 0) {
+    const baselineReplay = replayLeaseLedgerChronologically(lease.ledgerEntries);
+    const simulatedReplay = replayLeaseLedgerChronologically([
+      ...lease.ledgerEntries,
+      transaction,
+    ]);
+
+    const baselineShortfallKeys = new Set(
+      baselineReplay.paymentShortfalls.map(
+        (s) => `${s.paymentId}::${s.chargeId ?? ''}::${s.requestedAmount}`
+      )
+    );
+
+    const newConflict = simulatedReplay.paymentShortfalls.find(
+      (s) =>
+        parseUsDate(s.paymentDate) > paymentMs &&
+        !baselineShortfallKeys.has(`${s.paymentId}::${s.chargeId ?? ''}::${s.requestedAmount}`)
+    );
+
+    if (newConflict) {
+      return {
+        ok: false,
+        error: `Backdated payment conflict: applying funds to charge "${newConflict.chargeId}" on ${trimmedDate} conflicts with existing later payment "${newConflict.paymentId}" (${newConflict.paymentDate}), which already allocated $${newConflict.requestedAmount.toFixed(2)} to that charge (only $${newConflict.availableAmount.toFixed(2)} would remain).`,
+      };
+    }
+
+    // Also guard against silently pushing a later legacy FIFO payment into unexpected unapplied excess
+    const allocatedChargeIds = new Set(resolvedChargeAllocs.map((a) => a.chargeId));
+    const hasLegacyLaterPayment = laterPayments.some((p) => !Array.isArray(p.chargeAllocations));
+    if (hasLegacyLaterPayment && allocatedChargeIds.size > 0) {
+      const expectedTotalUnapplied = round2(
+        baselineReplay.summary.totalUnappliedAmount + unappliedAmount
+      );
+      if (simulatedReplay.summary.totalUnappliedAmount > expectedTotalUnapplied + 0.005) {
+        return {
+          ok: false,
+          error: `Backdated payment conflict: applying funds on ${trimmedDate} would cause an existing later payment to become over-allocated or unapplied. Adjust or reverse the later payment first.`,
+        };
+      }
+    }
+  }
 
   return {
     ok: true,

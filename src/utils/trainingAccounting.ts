@@ -23,11 +23,16 @@ import {
 import {
   buildDoubleEntryJournal,
   computeBalanceSheetFromJournalEntries,
+  isCashAssetAccount,
+  type JournalEntry,
   type JournalValidationIssue,
 } from './doubleEntryLedger';
-import { parseUsDate } from './ledger';
+import { isValidUsDate, parseUsDate } from './ledger';
 import {
-  computeCashFlowStatement,
+  resolveScenarioContext,
+  type ScenarioAccountingContext,
+} from './scenarioAccounting';
+import {
   resolveDateRange,
   type CashFlowDateRangeOption,
   type CashFlowIntervalOption,
@@ -45,9 +50,12 @@ function round2(n: number): number {
 
 export function isDateInRange(dateStr: string, fromDate: string, toDate: string): boolean {
   const ts = parseUsDate(dateStr);
-  const fromTs = parseUsDate(fromDate);
-  const toTs = parseUsDate(toDate);
   if (!ts) return false;
+  if (fromDate && !isValidUsDate(fromDate)) return false;
+  if (toDate && !isValidUsDate(toDate)) return false;
+  const fromTs = fromDate ? parseUsDate(fromDate) : 0;
+  const toTs = toDate ? parseUsDate(toDate) : 0;
+  if (fromTs && toTs && fromTs > toTs) return false;
   if (fromTs && ts < fromTs) return false;
   if (toTs && ts > toTs) return false;
   return true;
@@ -213,12 +221,6 @@ const SAMPLE_PROPERTY_BASELINE_NOV_2026: BaselineJournalRow[] = [
   },
 ];
 
-// Prior seeded Accounts Receivable for Sample property (Units A/B historical balance before Nov training)
-const SAMPLE_PROPERTY_BASELINE_AR = 13690;
-const SAMPLE_PROPERTY_SECURITY_DEPOSIT_CASH = 2250;
-const SAMPLE_PROPERTY_RESERVE = 400;
-const SAMPLE_PROPERTY_BEGINNING_CASH_NOV = 6650;
-
 export function resolveSelectedPropertyIds(
   propertySelection: string,
   properties: Property[],
@@ -274,6 +276,14 @@ export function computeUnpaidBillsAsOf(
   const allowedPropIds = new Set(
     resolveSelectedPropertyIds(filters.propertySelection, properties, propertyGroups)
   );
+  if (filters.asOfDate && !isValidUsDate(filters.asOfDate)) {
+    return {
+      rows: [],
+      summaryRows: [],
+      grandTotal: { total: 0, current: 0, days1To30: 0, days31To60: 0, over60: 0 },
+      groupedByProperty: [],
+    };
+  }
   const asOfMs = parseUsDate(filters.asOfDate);
 
   const rows: UnpaidBillReportRow[] = [];
@@ -454,8 +464,13 @@ export function computeIncomeStatementDetailed(
   vendorBills: VendorBill[],
   vendors: Vendor[],
   bankTransactions: BankTransaction[],
-  filters: IncomeStatementFilters
+  filters: IncomeStatementFilters,
+  options?: {
+    scenarioContext?: ScenarioAccountingContext;
+    includeSampleBaseline?: boolean;
+  }
 ): IncomeStatementDetailedResult {
+  const ctx = resolveScenarioContext(options?.scenarioContext, options?.includeSampleBaseline);
   const allowedProps = new Set(
     filters.propertyId === 'all' ? properties.map((p) => p.id) : [filters.propertyId]
   );
@@ -473,41 +488,69 @@ export function computeIncomeStatementDetailed(
     return units.find((u) => u.id === uid)?.label ?? uid;
   };
 
-  // 1) Seeded baseline rows for Sample property (only when within date range)
-  for (const row of SAMPLE_PROPERTY_BASELINE_NOV_2026) {
-    if (!allowedProps.has(row.propertyId)) continue;
-    if (row.basis !== 'Both' && row.basis !== filters.basis) continue;
-    if (!isDateInRange(row.date, filters.fromDate, filters.toDate)) continue;
-    if (unitFilterSet && !unitFilterSet.has(row.unitId)) continue;
-    if (accountFilterSet && !accountFilterSet.has(row.accountId)) continue;
+  // 1) Legacy reconstructed November 2026 baseline rows (ONLY when scenario explicitly enables it)
+  if (ctx.includeLegacySampleNovemberBaseline) {
+    for (const row of SAMPLE_PROPERTY_BASELINE_NOV_2026) {
+      if (!allowedProps.has(row.propertyId)) continue;
+      if (row.basis !== 'Both' && row.basis !== filters.basis) continue;
+      if (!isDateInRange(row.date, filters.fromDate, filters.toDate)) continue;
+      if (unitFilterSet && !unitFilterSet.has(row.unitId)) continue;
+      if (accountFilterSet && !accountFilterSet.has(row.accountId)) continue;
 
-    lines.push({
-      id: row.id,
-      date: row.date,
-      propertyId: row.propertyId,
-      propertyName: getPropName(row.propertyId),
-      unitId: row.unitId,
-      unitLabel: row.unitLabel,
-      section: row.section,
-      accountId: row.accountId,
-      accountName: row.accountName,
-      memo: row.memo,
-      payerOrPayee: row.payerOrPayee,
-      amount: round2(row.amount),
-      source: 'baseline',
-    });
+      lines.push({
+        id: row.id,
+        date: row.date,
+        propertyId: row.propertyId,
+        propertyName: getPropName(row.propertyId),
+        unitId: row.unitId,
+        unitLabel: row.unitLabel,
+        section: row.section,
+        accountId: row.accountId,
+        accountName: row.accountName,
+        memo: row.memo,
+        payerOrPayee: row.payerOrPayee,
+        amount: round2(row.amount),
+        source: 'baseline',
+      });
+    }
   }
 
-  // 2) Live Lease Ledger Entries (Cash => payment receipts; Accrual => charges)
-  // Note: bank deposits of tenant payments are NOT counted again, preventing income double-counting.
+  // 2) Live Lease Ledger Entries
+  // Cash basis => cash payment receipts ONLY (excludes non-cash credits & never double-counts bank deposits).
+  // Accrual basis => charges (+income) and non-cash credits (contra-income reducing net income).
   for (const lease of leases) {
     if (!allowedProps.has(lease.propertyId)) continue;
     if (unitFilterSet && !unitFilterSet.has(lease.unitId)) continue;
 
     for (const entry of lease.ledgerEntries) {
       if (!isDateInRange(entry.date, filters.fromDate, filters.toDate)) continue;
-      if (filters.basis === 'Cash' && entry.type !== 'payment') continue;
-      if (filters.basis === 'Accrual' && entry.type !== 'charge') continue;
+      const isNonCashCredit = entry.type === 'payment' && entry.entryKind === 'credit';
+
+      if (filters.basis === 'Cash') {
+        if (entry.type !== 'payment' || isNonCashCredit) continue;
+      } else {
+        if (entry.type !== 'charge' && !isNonCashCredit) continue;
+      }
+
+      if (isNonCashCredit) {
+        if (accountFilterSet && !accountFilterSet.has('concessions')) continue;
+        lines.push({
+          id: `live-lease-credit-${lease.id}-${entry.id}`,
+          date: entry.date,
+          propertyId: lease.propertyId,
+          propertyName: getPropName(lease.propertyId),
+          unitId: lease.unitId,
+          unitLabel: getUnitLabel(lease.unitId),
+          section: 'income',
+          accountId: 'concessions',
+          accountName: 'Rent Concessions & Credits',
+          memo: entry.memo || 'Tenant non-cash credit',
+          payerOrPayee: entry.receivedFrom || lease.displayName,
+          amount: round2(-Math.abs(entry.amount)),
+          source: 'live-lease',
+        });
+        continue;
+      }
 
       const allocations =
         entry.allocations.length > 0
@@ -609,13 +652,19 @@ export function computeIncomeStatementDetailed(
     }
   }
 
-  // 4) Direct property-scoped bank checks/other income NOT linked to a bill or deposit
+  // 4) Direct property-scoped bank checks/other income NOT linked to a bill, deposit, opening equity, or owner equity
   for (const tx of bankTransactions) {
     if (!tx.propertyId || !allowedProps.has(tx.propertyId)) continue;
     if (tx.scope === 'company') continue;
     if (tx.linkedDepositId || tx.linkedBillId) continue;
     if (tx.num === 'OTHR' && tx.memo === 'Opening balances entry') continue;
-    if (tx.offsetAccount === 'Opening Balance Equity') continue;
+    if (
+      tx.offsetAccount === 'Opening Balance Equity' ||
+      tx.offsetAccount === 'Owner Contribution' ||
+      tx.offsetAccount === 'Owner Distribution'
+    ) {
+      continue;
+    }
     if (!isDateInRange(tx.date, filters.fromDate, filters.toDate)) continue;
     if (unitFilterSet && !unitFilterSet.has('property-level')) continue;
 
@@ -722,17 +771,56 @@ export function computeIncomeStatementDetailed(
   };
 }
 
+export interface CashFlowAdjustmentItem {
+  id: string;
+  label: string;
+  amount: number;
+}
+
 /**
- * Live Cash Flow statement layering live cash receipts & paid bills on top of the seeded baseline
- * (without double-counting bank deposits of tenant receipts).
+ * Live Cash Flow statement derived independently from double-entry journal postings
+ * and unit-filtered cash receipts/disbursements:
+ * - Supports valid custom start/end dates, all-property aggregation, single properties, and units + Property Level
+ * - Opening cash derived strictly from opening balances and transactions BEFORE `fromDate`
+ * - Separates Operating, Investing, and Financing activities
+ * - Reconciles Accrual Net Income via working-capital adjustments (never substitutes accrual Net Income for cash movement)
+ * - Tracks Undeposited Funds without duplicate income on bank deposits and without cash outflow from unpaid bills
+ * - Guarantees consecutive-period reconciliation (`period1.cashPeriodEnd === period2.cashPeriodStart`)
  */
 export interface LiveCashFlowReportResult extends CashFlowReportResult {
   fromDate: string;
   toDate: string;
+  basis: 'Cash' | 'Accrual';
+  validationError?: string;
+  operatingCashReceipts: number;
+  operatingCashDisbursements: number;
+  operatingAdjustments: CashFlowAdjustmentItem[];
+  investingActivities: CashFlowAdjustmentItem[];
+  netCashInvesting: number;
+  financingActivities: CashFlowAdjustmentItem[];
+  netCashFinancing: number;
+  undepositedFundsEnding: number;
+  bankCashEnding: number;
+}
+
+function journalMatchesPropertyScope(je: JournalEntry, propertyId: string): boolean {
+  if (propertyId === 'all') return je.scope === 'property';
+  if (propertyId === 'company') return je.scope === 'company';
+  return je.scope === 'property' && je.propertyId === propertyId;
+}
+
+function computeJournalCashDelta(je: JournalEntry): number {
+  let delta = 0;
+  for (const line of je.lines) {
+    if (line.category === 'asset' && isCashAssetAccount(line.accountId)) {
+      delta = round2(delta + (line.debit || 0) - (line.credit || 0));
+    }
+  }
+  return delta;
 }
 
 export function computeLiveCashFlowStatement(
-  cashFlowRecords: CashFlowPeriodRecord[],
+  _cashFlowRecords: CashFlowPeriodRecord[],
   properties: Property[],
   units: Unit[],
   leases: Lease[],
@@ -745,13 +833,104 @@ export function computeLiveCashFlowStatement(
     dateRange: CashFlowDateRangeOption;
     interval: CashFlowIntervalOption;
     basis: 'Cash' | 'Accrual';
+    customFromDate?: string;
+    customToDate?: string;
+    /** When true, strictly honors `unitIds` even if all physical units are passed without 'property-level' */
+    explicitUnitFilter?: boolean;
+  },
+  options?: {
+    bankAccounts?: BankAccount[];
+    bankDeposits?: BankDeposit[];
+    scenarioContext?: ScenarioAccountingContext;
+    includeSampleBaseline?: boolean;
   }
 ): LiveCashFlowReportResult {
-  const base = computeCashFlowStatement(cashFlowRecords, properties, filters);
-  const { fromDate, toDate } = resolveDateRange(filters.dateRange);
-  const targetPropId = filters.propertyId === 'all' ? 'prop-sample' : filters.propertyId;
+  const ctx = resolveScenarioContext(options?.scenarioContext, options?.includeSampleBaseline);
+  const resolved = resolveDateRange(
+    filters.dateRange,
+    undefined,
+    filters.customFromDate,
+    filters.customToDate
+  );
+  const { fromDate, toDate, periodLabel } = resolved;
 
-  const pnl = computeIncomeStatementDetailed(
+  const propertyName =
+    filters.propertyId === 'all'
+      ? 'All properties'
+      : filters.propertyId === 'company'
+        ? 'Company'
+        : properties.find((p) => p.id === filters.propertyId)?.name ?? 'Property';
+
+  const fromMs = parseUsDate(fromDate);
+  const toMs = parseUsDate(toDate);
+
+  if (!isValidUsDate(fromDate) || !isValidUsDate(toDate) || !fromMs || !toMs || fromMs > toMs) {
+    return {
+      hasResults: false,
+      validationError:
+        !isValidUsDate(fromDate) || !isValidUsDate(toDate)
+          ? 'Enter valid From and To dates in MM/DD/YYYY format.'
+          : 'From date must be on or before To date.',
+      propertyName,
+      periodLabel,
+      fromDate,
+      toDate,
+      basis: filters.basis,
+      netIncome: 0,
+      netCashOperating: 0,
+      netIncreaseInCash: 0,
+      cashPeriodStart: 0,
+      cashPeriodEnd: 0,
+      operatingCashReceipts: 0,
+      operatingCashDisbursements: 0,
+      operatingAdjustments: [],
+      investingActivities: [],
+      netCashInvesting: 0,
+      financingActivities: [],
+      netCashFinancing: 0,
+      undepositedFundsEnding: 0,
+      bankCashEnding: 0,
+    };
+  }
+
+  // Determine whether a strict unit subset filter is active
+  const scopedUnits =
+    filters.propertyId === 'all'
+      ? units
+      : filters.propertyId === 'company'
+        ? []
+        : units.filter((u) => u.propertyId === filters.propertyId);
+
+  const requestedUnitSet = new Set(filters.unitIds);
+  const allPhysicalUnitsSelected =
+    scopedUnits.length > 0 && scopedUnits.every((u) => requestedUnitSet.has(u.id));
+  const includesPropertyLevel =
+    filters.unitIds.length === 0 ||
+    requestedUnitSet.has('property-level') ||
+    (!filters.explicitUnitFilter && allPhysicalUnitsSelected);
+  const isFullPropertyScope =
+    filters.unitIds.length === 0 || (includesPropertyLevel && allPhysicalUnitsSelected) ||
+    (scopedUnits.length === 0 && includesPropertyLevel);
+
+  const effectiveUnitIds = isFullPropertyScope
+    ? undefined
+    : filters.unitIds.length > 0
+      ? filters.unitIds
+      : ['property-level'];
+
+  const journalEntries = buildDoubleEntryJournal({
+    properties,
+    leases,
+    vendorBills,
+    vendors,
+    bankAccounts: options?.bankAccounts ?? [],
+    bankTransactions,
+    bankDeposits: options?.bankDeposits ?? [],
+    scenarioContext: ctx,
+  });
+
+  // Income Statement on selected basis (gives exact Net Income for period)
+  const selectedBasisPnl = computeIncomeStatementDetailed(
     properties,
     units,
     leases,
@@ -759,45 +938,324 @@ export function computeLiveCashFlowStatement(
     vendors,
     bankTransactions,
     {
-      propertyId: targetPropId,
+      propertyId: filters.propertyId === 'company' ? 'all' : filters.propertyId,
+      unitIds: effectiveUnitIds,
       fromDate,
       toDate,
       basis: filters.basis,
-    }
+    },
+    { scenarioContext: ctx }
   );
 
-  if (targetPropId === 'prop-sample') {
-    const startCash = SAMPLE_PROPERTY_BEGINNING_CASH_NOV;
-    const netInc = pnl.netIncome;
-    const endCash = round2(startCash + netInc);
-    return {
-      ...base,
-      fromDate,
-      toDate,
-      hasResults: true,
-      propertyName: properties.find((p) => p.id === 'prop-sample')?.name ?? 'Sample property',
-      netIncome: netInc,
-      netCashOperating: netInc,
-      netIncreaseInCash: netInc,
-      cashPeriodStart: startCash,
-      cashPeriodEnd: endCash,
-    };
+  // Cash-basis Income Statement for actual cash receipts and operating disbursements
+  const cashBasisPnl =
+    filters.basis === 'Cash'
+      ? selectedBasisPnl
+      : computeIncomeStatementDetailed(
+          properties,
+          units,
+          leases,
+          vendorBills,
+          vendors,
+          bankTransactions,
+          {
+            propertyId: filters.propertyId === 'company' ? 'all' : filters.propertyId,
+            unitIds: effectiveUnitIds,
+            fromDate,
+            toDate,
+            basis: 'Cash',
+          },
+          { scenarioContext: ctx }
+        );
+
+  const relevantJournal = journalEntries.filter(
+    (je) =>
+      (je.basis === 'Both' || je.basis === filters.basis) &&
+      journalMatchesPropertyScope(je, filters.propertyId)
+  );
+
+  let cashPeriodStart = 0;
+  let operatingCashReceipts = 0;
+  let operatingCashDisbursements = 0;
+  let netCashOperating = 0;
+  let netCashInvesting = 0;
+  let netCashFinancing = 0;
+  let undepositedFundsEnding = 0;
+  const operatingAdjustments: CashFlowAdjustmentItem[] = [];
+  const investingActivities: CashFlowAdjustmentItem[] = [];
+  const financingActivities: CashFlowAdjustmentItem[] = [];
+
+  if (isFullPropertyScope) {
+    // Derive Opening Cash strictly from journal entries BEFORE fromDate
+    for (const je of relevantJournal) {
+      const jeMs = parseUsDate(je.date);
+      if (!jeMs || jeMs >= fromMs) continue;
+      cashPeriodStart = round2(cashPeriodStart + computeJournalCashDelta(je));
+    }
+
+    // Derive Undeposited Funds ending balance as of toDate
+    for (const je of relevantJournal) {
+      const jeMs = parseUsDate(je.date);
+      if (!jeMs || jeMs > toMs) continue;
+      for (const line of je.lines) {
+        if (line.accountId === 'asset-undeposited-funds') {
+          undepositedFundsEnding = round2(
+            undepositedFundsEnding + (line.debit || 0) - (line.credit || 0)
+          );
+        }
+      }
+    }
+
+    // Period journal activity classification (fromDate <= je.date <= toDate)
+    let periodOwnerContributions = 0;
+    let periodOwnerDistributions = 0;
+    let periodOpeningEquityCash = 0;
+    let periodInvestingDelta = 0;
+    let periodArDelta = 0;
+    let periodApDelta = 0;
+    let periodSecDepLiabDelta = 0;
+    let journalOperatingCash = 0;
+
+    for (const je of relevantJournal) {
+      const jeMs = parseUsDate(je.date);
+      if (!jeMs || jeMs < fromMs || jeMs > toMs) continue;
+
+      const cashDelta = computeJournalCashDelta(je);
+
+      // Track working-capital changes for Accrual-to-Cash operating reconciliation
+      for (const line of je.lines) {
+        if (line.accountId === 'asset-ar') {
+          periodArDelta = round2(periodArDelta + (line.debit || 0) - (line.credit || 0));
+        } else if (line.accountId === 'liab-ap') {
+          periodApDelta = round2(periodApDelta + (line.credit || 0) - (line.debit || 0));
+        } else if (line.accountId === 'liab-sec-dep') {
+          periodSecDepLiabDelta = round2(
+            periodSecDepLiabDelta + (line.credit || 0) - (line.debit || 0)
+          );
+        }
+      }
+
+      if (Math.abs(cashDelta) < 0.005) {
+        // Pure non-cash accrual entry OR pure cash-to-cash transfer (e.g., Undeposited Funds -> Bank Deposit)
+        continue;
+      }
+
+      const isInvesting = je.lines.some(
+        (l) =>
+          l.category === 'asset' &&
+          !isCashAssetAccount(l.accountId) &&
+          (l.accountId.startsWith('asset-fixed-') ||
+            l.accountId.startsWith('asset-capex-') ||
+            l.accountId.startsWith('asset-equip-'))
+      );
+
+      if (je.source === 'live-owner-equity') {
+        if (cashDelta > 0) {
+          periodOwnerContributions = round2(periodOwnerContributions + cashDelta);
+        } else {
+          periodOwnerDistributions = round2(periodOwnerDistributions + cashDelta);
+        }
+      } else if (je.source === 'live-bank-opening' || je.source === 'reconstructed-opening') {
+        periodOpeningEquityCash = round2(periodOpeningEquityCash + cashDelta);
+      } else if (isInvesting) {
+        periodInvestingDelta = round2(periodInvestingDelta + cashDelta);
+      } else {
+        journalOperatingCash = round2(journalOperatingCash + cashDelta);
+        if (cashDelta > 0) {
+          operatingCashReceipts = round2(operatingCashReceipts + cashDelta);
+        } else {
+          operatingCashDisbursements = round2(operatingCashDisbursements + Math.abs(cashDelta));
+        }
+      }
+    }
+
+    netCashOperating = journalOperatingCash;
+
+    // On Accrual basis, derive explicit indirect-method operating adjustments reconciling
+    // Accrual Net Income to Actual Operating Cash Flow (never equating them blindly)
+    if (filters.basis === 'Accrual') {
+      const arCashAdj = round2(-periodArDelta);
+      const apCashAdj = round2(periodApDelta);
+      const secDepCashAdj = round2(periodSecDepLiabDelta);
+      if (Math.abs(arCashAdj) >= 0.005) {
+        operatingAdjustments.push({
+          id: 'adj-ar',
+          label: 'Change in Accounts Receivable',
+          amount: arCashAdj,
+        });
+      }
+      if (Math.abs(apCashAdj) >= 0.005) {
+        operatingAdjustments.push({
+          id: 'adj-ap',
+          label: 'Change in Accounts Payable',
+          amount: apCashAdj,
+        });
+      }
+      if (Math.abs(secDepCashAdj) >= 0.005) {
+        operatingAdjustments.push({
+          id: 'adj-sec-dep',
+          label: 'Change in Security Deposit Liability',
+          amount: secDepCashAdj,
+        });
+      }
+      // Check if any residual operating timing difference remains (e.g. company-scope expenses)
+      const reconciledTotal = round2(
+        selectedBasisPnl.netIncome +
+          operatingAdjustments.reduce((sum, a) => sum + a.amount, 0)
+      );
+      const residual = round2(netCashOperating - reconciledTotal);
+      if (Math.abs(residual) >= 0.005) {
+        operatingAdjustments.push({
+          id: 'adj-other-operating',
+          label: 'Other operating cash adjustments',
+          amount: residual,
+        });
+      }
+    }
+
+    if (Math.abs(periodInvestingDelta) >= 0.005) {
+      investingActivities.push({
+        id: 'inv-capital',
+        label: 'Capital improvements & fixed assets',
+        amount: periodInvestingDelta,
+      });
+      netCashInvesting = periodInvestingDelta;
+    }
+
+    if (Math.abs(periodOwnerContributions) >= 0.005) {
+      financingActivities.push({
+        id: 'fin-owner-contrib',
+        label: 'Owner Contributions',
+        amount: periodOwnerContributions,
+      });
+    }
+    if (Math.abs(periodOwnerDistributions) >= 0.005) {
+      financingActivities.push({
+        id: 'fin-owner-dist',
+        label: 'Owner Distributions',
+        amount: periodOwnerDistributions,
+      });
+    }
+    if (Math.abs(periodOpeningEquityCash) >= 0.005) {
+      financingActivities.push({
+        id: 'fin-opening-funding',
+        label: 'Opening Balance Equity Funding',
+        amount: periodOpeningEquityCash,
+      });
+    }
+    netCashFinancing = round2(
+      periodOwnerContributions + periodOwnerDistributions + periodOpeningEquityCash
+    );
+  } else {
+    // Unit-subset / Property-Level-only cash flow calculation:
+    // Derive prior-period unit cash flows + property-level opening cash (if property-level selected)
+    const priorToStr = (() => {
+      const prevDay = new Date(fromMs - MS_PER_DAY);
+      return `${prevDay.getMonth() + 1}/${prevDay.getDate()}/${prevDay.getFullYear()}`;
+    })();
+
+    const priorUnitCashPnl = computeIncomeStatementDetailed(
+      properties,
+      units,
+      leases,
+      vendorBills,
+      vendors,
+      bankTransactions,
+      {
+        propertyId: filters.propertyId === 'company' ? 'all' : filters.propertyId,
+        unitIds: effectiveUnitIds,
+        fromDate: '1/1/1970',
+        toDate: priorToStr,
+        basis: 'Cash',
+      },
+      { scenarioContext: ctx }
+    );
+
+    let openingPropertyLevelCash = 0;
+    if (includesPropertyLevel) {
+      for (const je of relevantJournal) {
+        const jeMs = parseUsDate(je.date);
+        if (!jeMs || jeMs >= fromMs) continue;
+        if (
+          je.source === 'reconstructed-opening' ||
+          je.source === 'live-bank-opening' ||
+          je.source === 'live-owner-equity'
+        ) {
+          openingPropertyLevelCash = round2(
+            openingPropertyLevelCash + computeJournalCashDelta(je)
+          );
+        }
+      }
+    }
+
+    cashPeriodStart = round2(openingPropertyLevelCash + priorUnitCashPnl.netIncome);
+    operatingCashReceipts = cashBasisPnl.totalIncome;
+    operatingCashDisbursements = cashBasisPnl.totalExpense;
+    netCashOperating = cashBasisPnl.netIncome;
+
+    if (filters.basis === 'Accrual') {
+      const timingDiff = round2(netCashOperating - selectedBasisPnl.netIncome);
+      if (Math.abs(timingDiff) >= 0.005) {
+        operatingAdjustments.push({
+          id: 'adj-unit-accrual-cash',
+          label: 'Accrual-to-cash working capital adjustments',
+          amount: timingDiff,
+        });
+      }
+    }
+
+    if (includesPropertyLevel) {
+      for (const je of relevantJournal) {
+        const jeMs = parseUsDate(je.date);
+        if (!jeMs || jeMs < fromMs || jeMs > toMs) continue;
+        const cashDelta = computeJournalCashDelta(je);
+        if (Math.abs(cashDelta) < 0.005) continue;
+        if (je.source === 'live-owner-equity') {
+          financingActivities.push({
+            id: je.id,
+            label: cashDelta > 0 ? 'Owner Contributions' : 'Owner Distributions',
+            amount: cashDelta,
+          });
+          netCashFinancing = round2(netCashFinancing + cashDelta);
+        } else if (je.source === 'live-bank-opening' || je.source === 'reconstructed-opening') {
+          financingActivities.push({
+            id: je.id,
+            label: 'Opening Balance Equity Funding',
+            amount: cashDelta,
+          });
+          netCashFinancing = round2(netCashFinancing + cashDelta);
+        }
+      }
+    }
   }
 
-  // Cedar Court or other properties
-  const propName = properties.find((p) => p.id === targetPropId)?.name ?? 'Property';
-  const netInc = pnl.netIncome;
+  const netIncome =
+    filters.propertyId === 'company' ? netCashOperating : selectedBasisPnl.netIncome;
+  const netIncreaseInCash = round2(netCashOperating + netCashInvesting + netCashFinancing);
+  const cashPeriodEnd = round2(cashPeriodStart + netIncreaseInCash);
+  const bankCashEnding = round2(cashPeriodEnd - undepositedFundsEnding);
+
   return {
-    ...base,
+    hasResults: true,
+    propertyName,
+    periodLabel,
     fromDate,
     toDate,
-    hasResults: true,
-    propertyName: propName,
-    netIncome: netInc,
-    netCashOperating: netInc,
-    netIncreaseInCash: netInc,
-    cashPeriodStart: 0,
-    cashPeriodEnd: netInc,
+    basis: filters.basis,
+    netIncome,
+    netCashOperating,
+    netIncreaseInCash,
+    cashPeriodStart,
+    cashPeriodEnd,
+    operatingCashReceipts,
+    operatingCashDisbursements,
+    operatingAdjustments,
+    investingActivities,
+    netCashInvesting,
+    financingActivities,
+    netCashFinancing,
+    undepositedFundsEnding,
+    bankCashEnding,
   };
 }
 
@@ -849,23 +1307,27 @@ export function computeBalanceSheet(
     bankAccounts?: BankAccount[];
     bankDeposits?: BankDeposit[];
     includeSampleBaseline?: boolean;
+    scenarioContext?: ScenarioAccountingContext;
   }
 ): BalanceSheetResult {
+  const ctx = resolveScenarioContext(options?.scenarioContext, options?.includeSampleBaseline);
   const allowedProps = new Set(
     filters.propertyId === 'all' ? properties.map((p) => p.id) : [filters.propertyId]
   );
 
   // Live open tenant AR as of cutoff (for the diagnostic training callout)
   let liveAR = 0;
-  for (const lease of leases) {
-    if (!allowedProps.has(lease.propertyId)) continue;
-    let leaseBal = 0;
-    for (const entry of lease.ledgerEntries) {
-      if (!isDateOnOrBefore(entry.date, filters.asOfDate)) continue;
-      leaseBal = round2(leaseBal + entry.amount);
-    }
-    if (leaseBal > 0) {
-      liveAR = round2(liveAR + leaseBal);
+  if (isValidUsDate(filters.asOfDate)) {
+    for (const lease of leases) {
+      if (!allowedProps.has(lease.propertyId)) continue;
+      let leaseBal = 0;
+      for (const entry of lease.ledgerEntries) {
+        if (!isDateOnOrBefore(entry.date, filters.asOfDate)) continue;
+        leaseBal = round2(leaseBal + entry.amount);
+      }
+      if (leaseBal > 0) {
+        liveAR = round2(liveAR + leaseBal);
+      }
     }
   }
 
@@ -898,7 +1360,7 @@ export function computeBalanceSheet(
     bankAccounts: options?.bankAccounts ?? [],
     bankTransactions,
     bankDeposits: options?.bankDeposits ?? [],
-    includeSampleBaseline: options?.includeSampleBaseline ?? true,
+    scenarioContext: ctx,
   });
 
   const bs = computeBalanceSheetFromJournalEntries(journalEntries, {
@@ -970,7 +1432,11 @@ export function computeIncomeStatementByUnit(
   vendorBills: VendorBill[],
   vendors: Vendor[],
   bankTransactions: BankTransaction[],
-  filters: IncomeStatementFilters
+  filters: IncomeStatementFilters,
+  options?: {
+    scenarioContext?: ScenarioAccountingContext;
+    includeSampleBaseline?: boolean;
+  }
 ): IncomeStatementByUnitResult {
   const detailed = computeIncomeStatementDetailed(
     properties,
@@ -979,7 +1445,8 @@ export function computeIncomeStatementByUnit(
     vendorBills,
     vendors,
     bankTransactions,
-    filters
+    filters,
+    options
   );
 
   const allLines = [
@@ -1086,10 +1553,16 @@ export function computeRentalOwnerStatement(
     fromDate: string;
     toDate: string;
     basis: 'Cash' | 'Accrual';
+  },
+  options?: {
+    bankAccounts?: BankAccount[];
+    bankDeposits?: BankDeposit[];
+    scenarioContext?: ScenarioAccountingContext;
+    includeSampleBaseline?: boolean;
   }
 ): RentalOwnerStatementResult {
+  const ctx = resolveScenarioContext(options?.scenarioContext, options?.includeSampleBaseline);
   const prop = properties.find((p) => p.id === filters.propertyId) ?? properties[0];
-  const isSample = prop.id === 'prop-sample';
 
   const pnl = computeIncomeStatementDetailed(
     properties,
@@ -1103,7 +1576,8 @@ export function computeRentalOwnerStatement(
       fromDate: filters.fromDate,
       toDate: filters.toDate,
       basis: filters.basis,
-    }
+    },
+    { scenarioContext: ctx }
   );
 
   const unpaid = computeUnpaidBillsAsOf(vendorBills, vendors, properties, [], {
@@ -1112,12 +1586,57 @@ export function computeRentalOwnerStatement(
     asOfDate: filters.toDate,
   });
 
-  const beginningCash = isSample ? SAMPLE_PROPERTY_BEGINNING_CASH_NOV : 0;
-  const additions = pnl.totalIncome;
-  const subtractions = pnl.totalExpense;
+  // Derive beginning cash & security deposits held from scenario double-entry journal (zero hardcoded prop-sample!)
+  const journalEntries = buildDoubleEntryJournal({
+    properties,
+    leases,
+    vendorBills,
+    vendors,
+    bankAccounts: options?.bankAccounts ?? [],
+    bankTransactions,
+    bankDeposits: options?.bankDeposits ?? [],
+    scenarioContext: ctx,
+  });
+
+  const fromMs = parseUsDate(filters.fromDate);
+  const toMs = parseUsDate(filters.toDate);
+  let beginningCash = 0;
+  let securityDepositsHeld = 0;
+  let ownerEquityNetCash = 0;
+
+  for (const je of journalEntries) {
+    if (je.basis !== 'Both' && je.basis !== filters.basis) continue;
+    if (je.scope !== 'property' || je.propertyId !== prop.id) continue;
+    const jeMs = parseUsDate(je.date);
+    if (!jeMs) continue;
+
+    if (fromMs && jeMs < fromMs) {
+      beginningCash = round2(beginningCash + computeJournalCashDelta(je));
+    }
+    if (fromMs && toMs && jeMs >= fromMs && jeMs <= toMs) {
+      if (je.source === 'live-owner-equity' || je.source === 'live-bank-opening') {
+        ownerEquityNetCash = round2(ownerEquityNetCash + computeJournalCashDelta(je));
+      }
+    }
+    if (toMs && jeMs <= toMs) {
+      for (const line of je.lines) {
+        if (line.accountId === 'liab-sec-dep') {
+          securityDepositsHeld = round2(
+            securityDepositsHeld + (line.credit || 0) - (line.debit || 0)
+          );
+        }
+      }
+    }
+  }
+
+  const additions = round2(
+    pnl.totalIncome + (ownerEquityNetCash > 0 ? ownerEquityNetCash : 0)
+  );
+  const subtractions = round2(
+    pnl.totalExpense + (ownerEquityNetCash < 0 ? Math.abs(ownerEquityNetCash) : 0)
+  );
   const endingCash = round2(beginningCash + additions - subtractions);
-  const securityDepositsHeld = isSample ? SAMPLE_PROPERTY_SECURITY_DEPOSIT_CASH : 0;
-  const propertyReserve = isSample ? SAMPLE_PROPERTY_RESERVE : 0;
+  const propertyReserve = round2(ctx.propertyReserves[prop.id] ?? 0);
   const unpaidBillsAsOfEnd = unpaid.grandTotal.total;
   const totalAdjustments = round2(
     securityDepositsHeld + propertyReserve + unpaidBillsAsOfEnd

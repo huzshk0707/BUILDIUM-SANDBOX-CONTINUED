@@ -14,7 +14,11 @@ import {
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { ExportReportDialog } from '../../components/domain/reports/ExportReportDialog';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport, type FinancialReportExportSpec } from '../../utils/reportExport';
+import {
+  exportFinancialReport,
+  formatExportTimestamp,
+  type FinancialReportExportSpec,
+} from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 const AS_OF_OPTIONS = [
@@ -82,6 +86,13 @@ export const UnpaidBillsReportPage: React.FC = () => {
   const [hasRun, setHasRun] = useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'summary'>('details');
   const [result, setResult] = useState<UnpaidBillsAsOfResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    propertyLabel: string;
+    vendorLabel: string;
+    asOfDate: string;
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -110,7 +121,26 @@ export const UnpaidBillsReportPage: React.FC = () => {
         asOfDate,
       }
     );
+    const frozenPropertyLabel =
+      propertyId === 'all'
+        ? 'All properties'
+        : propertyId.startsWith('group:')
+          ? propertyGroups.find((g) => `group:${g.id}` === propertyId)?.name ?? 'Property group'
+          : properties.find((p) => p.id === propertyId)?.name ?? 'Sample property';
+    const frozenVendorLabel =
+      selectedVendorIds.length === 0
+        ? 'All vendors'
+        : selectedVendorIds
+            .map((id) => vendors.find((v) => v.id === id)?.name ?? id)
+            .join(', ');
     setResult(computed);
+    setRanMeta({
+      propertyLabel: frozenPropertyLabel,
+      vendorLabel: frozenVendorLabel,
+      asOfDate,
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
     setOpenMenu(null);
   };
@@ -118,23 +148,18 @@ export const UnpaidBillsReportPage: React.FC = () => {
   const hasResults = Boolean(hasRun && result && result.rows.length > 0);
 
   const buildExportSpec = (): FinancialReportExportSpec | null => {
-    if (!result || result.rows.length === 0) return null;
-    const vendorLabel =
-      selectedVendorIds.length === 0
-        ? 'All vendors'
-        : selectedVendorIds
-            .map((id) => vendors.find((v) => v.id === id)?.name ?? id)
-            .join(', ');
+    if (!result || result.rows.length === 0 || !ranMeta) return null;
     return {
       fileBaseName: 'unpaid-bills-by-property',
       reportName: 'Unpaid bills by property',
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
-        { label: 'Property', value: propertyLabel },
-        { label: 'Vendors', value: vendorLabel },
-        { label: 'As Of Date', value: asOfDate },
+        { label: 'Property', value: ranMeta.propertyLabel },
+        { label: 'Vendors', value: ranMeta.vendorLabel },
+        { label: 'As Of Date', value: ranMeta.asOfDate },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: [
         'Property',
         'Date',
@@ -999,8 +1024,8 @@ export const UnpaidBillsReportPage: React.FC = () => {
           );
         }}
         previewProps={{
-          propertyName: propertyLabel,
-          asOfDate,
+          propertyName: ranMeta?.propertyLabel ?? propertyLabel,
+          asOfDate: ranMeta?.asOfDate ?? asOfDate,
           rows: result?.rows ?? [],
           summaryRows: result?.summaryRows ?? [],
           grandTotal: result?.grandTotal ?? {
@@ -1010,7 +1035,7 @@ export const UnpaidBillsReportPage: React.FC = () => {
             days31To60: 0,
             over60: 0,
           },
-          reportMessage: reportMessage || undefined,
+          reportMessage: ranMeta?.reportMessage || undefined,
         }}
       />
     </div>

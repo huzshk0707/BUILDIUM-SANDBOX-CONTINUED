@@ -12,7 +12,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const IncomeStatementDetailedReportPage: React.FC = () => {
@@ -23,6 +23,7 @@ export const IncomeStatementDetailedReportPage: React.FC = () => {
   const vendors = useAppStore((s) => s.vendors);
   const bankTransactions = useAppStore((s) => s.bankTransactions);
   const reportSettings = useAppStore((s) => s.reportSettings);
+  const scenarioContext = useAppStore((s) => s.scenarioContext);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [fromDate, setFromDate] = useState<string>('11/1/2026');
@@ -31,6 +32,10 @@ export const IncomeStatementDetailedReportPage: React.FC = () => {
   const [reportMessage, setReportMessage] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<IncomeStatementDetailedResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeIncomeStatementDetailed(
@@ -45,29 +50,35 @@ export const IncomeStatementDetailedReportPage: React.FC = () => {
         fromDate,
         toDate,
         basis,
-      }
+      },
+      { scenarioContext }
     );
     setResult(computed);
+    setRanMeta({
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result) return;
+    if (!result || !ranMeta) return;
     const allLines = [
       ...result.incomeGroups.flatMap((g) => g.lines),
       ...result.expenseGroups.flatMap((g) => g.lines),
     ];
 
     void exportFinancialReport(format, {
-      fileBaseName: `income-statement-detailed-${basis.toLowerCase()}`,
-      reportName: `Income statement detailed (${basis} basis)`,
+      fileBaseName: `income-statement-detailed-${result.basis.toLowerCase()}`,
+      reportName: `Income statement detailed (${result.basis} basis)`,
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
         { label: 'Property', value: result.propertyLabel },
         { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
-        { label: 'Accounting Basis', value: basis },
+        { label: 'Accounting Basis', value: result.basis },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: ['Section', 'Account', 'Date', 'Unit', 'Payer/Payee', 'Memo', 'Amount'],
       rows: allLines.map((l) => [
         l.section === 'income' ? 'Income' : 'Expense',

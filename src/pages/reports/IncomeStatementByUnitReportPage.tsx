@@ -12,7 +12,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const IncomeStatementByUnitReportPage: React.FC = () => {
@@ -23,6 +23,7 @@ export const IncomeStatementByUnitReportPage: React.FC = () => {
   const vendors = useAppStore((s) => s.vendors);
   const bankTransactions = useAppStore((s) => s.bankTransactions);
   const reportSettings = useAppStore((s) => s.reportSettings);
+  const scenarioContext = useAppStore((s) => s.scenarioContext);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [unitFilter, setUnitFilter] = useState<string>('property-level');
@@ -33,6 +34,12 @@ export const IncomeStatementByUnitReportPage: React.FC = () => {
   const [reportMessage, setReportMessage] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<IncomeStatementByUnitResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    unitFilterLabel: string;
+    accountFilterLabel: string;
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeIncomeStatementByUnit(
@@ -49,26 +56,40 @@ export const IncomeStatementByUnitReportPage: React.FC = () => {
         fromDate,
         toDate,
         basis,
-      }
+      },
+      { scenarioContext }
     );
+    const frozenUnitLabel =
+      unitFilter === 'all'
+        ? 'All units'
+        : unitFilter === 'property-level'
+          ? 'Property Level'
+          : units.find((u) => u.id === unitFilter)?.label ?? unitFilter;
     setResult(computed);
+    setRanMeta({
+      unitFilterLabel: frozenUnitLabel,
+      accountFilterLabel: accountFilter === 'all' ? 'All accounts' : accountFilter,
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result) return;
+    if (!result || !ranMeta) return;
     void exportFinancialReport(format, {
-      fileBaseName: `income-statement-by-unit-${basis.toLowerCase()}`,
-      reportName: `Income statement by unit (${basis} basis)`,
+      fileBaseName: `income-statement-by-unit-${result.basis.toLowerCase()}`,
+      reportName: `Income statement by unit (${result.basis} basis)`,
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
         { label: 'Property', value: result.propertyLabel },
-        { label: 'Unit Filter', value: unitFilter === 'all' ? 'All units' : unitFilter },
-        { label: 'Account Filter', value: accountFilter === 'all' ? 'All accounts' : accountFilter },
+        { label: 'Unit Filter', value: ranMeta.unitFilterLabel },
+        { label: 'Account Filter', value: ranMeta.accountFilterLabel },
         { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
-        { label: 'Accounting Basis', value: basis },
+        { label: 'Accounting Basis', value: result.basis },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: ['Account', ...result.columns.map((c) => c.unitLabel), 'Total'],
       rows: result.accountRows.map((r) => [
         r.accountName,

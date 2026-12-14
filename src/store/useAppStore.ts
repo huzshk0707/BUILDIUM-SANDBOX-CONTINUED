@@ -80,6 +80,11 @@ import {
   validateAndBuildTenantPayment,
   type ReceiveTenantPaymentInput,
 } from '../utils/arAllocation';
+import {
+  createCleanScenarioContext,
+  LEGACY_NOVEMBER_EXERCISE_SCENARIO,
+  type ScenarioAccountingContext,
+} from '../utils/scenarioAccounting';
 
 export const STORAGE_KEY = LIVE_STORAGE_KEY;
 
@@ -162,7 +167,21 @@ const environmentAwareStorage: StateStorage = {
   },
 };
 
+function buildDefaultScenarioContext(envId: SandboxEnvironmentId): ScenarioAccountingContext {
+  if (envId === 'portfolio-2026-12') {
+    return createCleanScenarioContext({
+      scenarioId: 'portfolio-2026-12',
+      label: 'Portfolio 2026-12 Imported Dataset',
+      controlledDate: '12/13/2026',
+      openingBalanceDate: '12/1/2026',
+    });
+  }
+  return structuredClone(LEGACY_NOVEMBER_EXERCISE_SCENARIO);
+}
+
 export interface AppStoreState extends SeedData {
+  scenarioContext: ScenarioAccountingContext;
+  setScenarioContext: (context: ScenarioAccountingContext) => void;
   activeEnvironmentId: SandboxEnvironmentId;
   environmentSwitchToken: number;
   isResettingEnvironment: boolean;
@@ -389,6 +408,7 @@ function extractPersistedSlice(state: AppStoreState) {
     residentCenterContacts: state.residentCenterContacts,
     paymentCouponFixtures: state.paymentCouponFixtures,
     configurationObservations: state.configurationObservations,
+    scenarioContext: state.scenarioContext,
   };
 }
 
@@ -412,6 +432,7 @@ function hydrateEnvironmentState(
     activePortalOwnerId: baseSeed.rentalOwners[0]?.id ?? 'owner-packet-test',
     activePortalResidentId: baseSeed.tenants[0]?.id ?? '',
     emailComposer: { ...DEFAULT_EMAIL_COMPOSER },
+    scenarioContext: buildDefaultScenarioContext(envId),
   };
 
   if (!rawJson) return defaultState;
@@ -472,6 +493,10 @@ function hydrateEnvironmentState(
       configurationObservations: Array.isArray(persisted.configurationObservations)
         ? persisted.configurationObservations
         : baseSeed.configurationObservations,
+      scenarioContext:
+        persisted.scenarioContext && typeof persisted.scenarioContext.scenarioId === 'string'
+          ? persisted.scenarioContext
+          : buildDefaultScenarioContext(envId),
     };
   } catch {
     return defaultState;
@@ -503,6 +528,8 @@ export const useAppStore = create<AppStoreState>()(
       activePortalResidentId:
         buildInitialSeedForEnvironment(initialActiveEnv).tenants[0]?.id ?? '',
       emailComposer: { ...DEFAULT_EMAIL_COMPOSER },
+      scenarioContext: buildDefaultScenarioContext(initialActiveEnv),
+      setScenarioContext: (context) => set({ scenarioContext: context }),
 
       toggleRentRollSortDir: () =>
         set((state) => ({
@@ -1927,6 +1954,10 @@ export const useAppStore = create<AppStoreState>()(
           rentalOwners: mergedOwners,
           vendorBills: migratedBills,
           reportCatalog: currentState.reportCatalog,
+          scenarioContext:
+            persisted.scenarioContext && typeof persisted.scenarioContext.scenarioId === 'string'
+              ? persisted.scenarioContext
+              : buildDefaultScenarioContext(activeEnv),
           reportFavorites: Array.isArray(persisted.reportFavorites)
             ? persisted.reportFavorites
             : currentState.reportFavorites,

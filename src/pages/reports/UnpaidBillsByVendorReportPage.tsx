@@ -12,7 +12,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 function round2(n: number): number {
@@ -43,6 +43,13 @@ export const UnpaidBillsByVendorReportPage: React.FC = () => {
   const [reportMessage, setReportMessage] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<UnpaidBillsAsOfResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    vendorLabel: string;
+    propertyLabel: string;
+    asOfDate: string;
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeUnpaidBillsAsOf(
@@ -56,7 +63,22 @@ export const UnpaidBillsByVendorReportPage: React.FC = () => {
         asOfDate,
       }
     );
+    const frozenPropLabel =
+      propertyId === 'all'
+        ? 'All properties'
+        : properties.find((p) => p.id === propertyId)?.name ?? propertyId;
+    const frozenVendorLabel =
+      vendorId === 'all'
+        ? 'All vendors'
+        : vendors.find((v) => v.id === vendorId)?.name ?? vendorId;
     setResult(computed);
+    setRanMeta({
+      vendorLabel: frozenVendorLabel,
+      propertyLabel: frozenPropLabel,
+      asOfDate,
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
@@ -99,7 +121,7 @@ export const UnpaidBillsByVendorReportPage: React.FC = () => {
       : vendors.find((v) => v.id === vendorId)?.name ?? vendorId;
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result) return;
+    if (!result || !ranMeta) return;
     const rows: Array<Array<string>> = [];
     for (const group of vendorGroups) {
       for (const r of group.rows) {
@@ -135,12 +157,13 @@ export const UnpaidBillsByVendorReportPage: React.FC = () => {
       fileBaseName: 'unpaid-bills-by-vendor',
       reportName: 'Unpaid bills by vendor',
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
-        { label: 'Vendor', value: vendorLabel },
-        { label: 'Property', value: propertyLabel },
-        { label: 'As Of Date', value: asOfDate },
+        { label: 'Vendor', value: ranMeta.vendorLabel },
+        { label: 'Property', value: ranMeta.propertyLabel },
+        { label: 'As Of Date', value: ranMeta.asOfDate },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: [
         'Vendor',
         'Property',

@@ -12,7 +12,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const RentalOwnerStatementReportPage: React.FC = () => {
@@ -21,8 +21,11 @@ export const RentalOwnerStatementReportPage: React.FC = () => {
   const leases = useAppStore((s) => s.leases);
   const vendorBills = useAppStore((s) => s.vendorBills);
   const vendors = useAppStore((s) => s.vendors);
+  const bankAccounts = useAppStore((s) => s.bankAccounts);
   const bankTransactions = useAppStore((s) => s.bankTransactions);
+  const bankDeposits = useAppStore((s) => s.bankDeposits);
   const reportSettings = useAppStore((s) => s.reportSettings);
+  const scenarioContext = useAppStore((s) => s.scenarioContext);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [fromDate, setFromDate] = useState<string>('11/1/2026');
@@ -32,6 +35,10 @@ export const RentalOwnerStatementReportPage: React.FC = () => {
   const [reportMessage, setReportMessage] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<RentalOwnerStatementResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeRentalOwnerStatement(
@@ -41,25 +48,31 @@ export const RentalOwnerStatementReportPage: React.FC = () => {
       vendorBills,
       vendors,
       bankTransactions,
-      { propertyId, fromDate, toDate, basis }
+      { propertyId, fromDate, toDate, basis },
+      { bankAccounts, bankDeposits, scenarioContext }
     );
     setResult(computed);
+    setRanMeta({
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result) return;
+    if (!result || !ranMeta) return;
     void exportFinancialReport(format, {
-      fileBaseName: `rental-owner-statement-${basis.toLowerCase()}`,
+      fileBaseName: `rental-owner-statement-${result.basis.toLowerCase()}`,
       reportName: 'Rental owner statement',
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
         { label: 'Property', value: result.propertyName },
         { label: 'Owner', value: result.ownerName },
         { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
         { label: 'Accounting Basis', value: result.basis },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: ['Date', 'Account', 'Unit', 'Payer/Payee', 'Memo', 'Amount'],
       rows: result.transactions.map((t) => [
         t.date,

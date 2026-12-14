@@ -13,7 +13,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 function formatPlainMoney(val: number): string {
@@ -44,6 +44,14 @@ export const RentRollReportPage: React.FC = () => {
   const [hasRun, setHasRun] = useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'summary'>('details');
   const [result, setResult] = useState<RentRollReportResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    propertyName: string;
+    asOfLabel: string;
+    leaseTypes: string;
+    balances: string;
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeRentRollReport(leases, units, tenants, properties, {
@@ -54,40 +62,49 @@ export const RentRollReportPage: React.FC = () => {
       includeZero,
       includeCredit,
     });
-    setResult(computed);
-    setHasRun(true);
-  };
-
-  const hasResults = Boolean(hasRun && result && result.rows.length > 0);
-
-  const handleExport = (format: ReportExportFormat) => {
-    if (!result || result.rows.length === 0) return;
-    const propertyName =
+    const frozenPropertyName =
       propertyFilter === 'all'
         ? 'All rentals'
         : properties.find((p) => p.id === propertyFilter)?.name ?? propertyFilter;
-    const leaseTypes = [includeFixed ? 'Fixed' : '', includeAtWill ? 'At will' : '']
+    const frozenLeaseTypes = [includeFixed ? 'Fixed' : '', includeAtWill ? 'At will' : '']
       .filter(Boolean)
       .join(', ');
-    const balances = [
+    const frozenBalances = [
       includeOutstanding ? 'Outstanding' : '',
       includeZero ? 'Zero' : '',
       includeCredit ? 'Credit' : '',
     ]
       .filter(Boolean)
       .join(', ');
+    setResult(computed);
+    setRanMeta({
+      propertyName: frozenPropertyName,
+      asOfLabel: asOfMode === 'Current date' ? `Current date (${asOfDate})` : asOfDate,
+      leaseTypes: frozenLeaseTypes || 'None',
+      balances: frozenBalances || 'None',
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
+    setHasRun(true);
+  };
+
+  const hasResults = Boolean(hasRun && result && result.rows.length > 0);
+
+  const handleExport = (format: ReportExportFormat) => {
+    if (!result || result.rows.length === 0 || !ranMeta) return;
 
     void exportFinancialReport(format, {
       fileBaseName: 'rent-roll-report',
       reportName: 'Rent roll',
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
-        { label: 'Property', value: propertyName },
-        { label: 'As Of', value: asOfMode === 'Current date' ? `Current date (${asOfDate})` : asOfDate },
-        { label: 'Lease Types', value: leaseTypes || 'None' },
-        { label: 'Balances', value: balances || 'None' },
+        { label: 'Property', value: ranMeta.propertyName },
+        { label: 'As Of', value: ranMeta.asOfLabel },
+        { label: 'Lease Types', value: ranMeta.leaseTypes },
+        { label: 'Balances', value: ranMeta.balances },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: [
         'Property',
         'Unit',

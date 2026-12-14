@@ -13,7 +13,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 function formatPlainNumber(val: number): string {
@@ -43,6 +43,14 @@ export const DelinquentTenantsReportPage: React.FC = () => {
 
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<DelinquentTenantsReportResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    propertyName: string;
+    unitLabel: string;
+    asOfDate: string;
+    tenantStatus: string;
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeDelinquentTenants(leases, units, tenants, properties, {
@@ -51,34 +59,43 @@ export const DelinquentTenantsReportPage: React.FC = () => {
       asOfDate,
       tenantStatuses: tenantStatus === 'Active' ? ['Active'] : ['Active', 'Future', 'Past'],
     });
+    const frozenPropertyName =
+      propertyId === 'all'
+        ? 'All properties'
+        : properties.find((p) => p.id === propertyId)?.name ?? propertyId;
+    const frozenUnitLabel =
+      unitFilter === 'all'
+        ? 'All units'
+        : units.find((u) => u.id === unitFilter)?.label ?? unitFilter;
     setResult(computed);
+    setRanMeta({
+      propertyName: frozenPropertyName,
+      unitLabel: frozenUnitLabel,
+      asOfDate,
+      tenantStatus,
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
   const hasResults = Boolean(hasRun && result && result.rows.length > 0);
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result || result.rows.length === 0) return;
-    const propertyName =
-      propertyId === 'all'
-        ? 'All properties'
-        : properties.find((p) => p.id === propertyId)?.name ?? propertyId;
-    const unitLabel =
-      unitFilter === 'all'
-        ? 'All units'
-        : units.find((u) => u.id === unitFilter)?.label ?? unitFilter;
+    if (!result || result.rows.length === 0 || !ranMeta) return;
 
     void exportFinancialReport(format, {
       fileBaseName: 'delinquent-tenants-report',
       reportName: 'Delinquent tenants',
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
-        { label: 'Property', value: propertyName },
-        { label: 'Unit', value: unitLabel },
-        { label: 'As Of Date', value: asOfDate },
-        { label: 'Tenant Status', value: tenantStatus },
+        { label: 'Property', value: ranMeta.propertyName },
+        { label: 'Unit', value: ranMeta.unitLabel },
+        { label: 'As Of Date', value: ranMeta.asOfDate },
+        { label: 'Tenant Status', value: ranMeta.tenantStatus },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: [
         'Property',
         'Unit',

@@ -9,7 +9,7 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import { exportFinancialReport, formatExportTimestamp } from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const BalanceSheetReportPage: React.FC = () => {
@@ -22,6 +22,7 @@ export const BalanceSheetReportPage: React.FC = () => {
   const bankTransactions = useAppStore((s) => s.bankTransactions);
   const bankDeposits = useAppStore((s) => s.bankDeposits);
   const reportSettings = useAppStore((s) => s.reportSettings);
+  const scenarioContext = useAppStore((s) => s.scenarioContext);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [asOfDate, setAsOfDate] = useState<string>('11/30/2026');
@@ -29,6 +30,10 @@ export const BalanceSheetReportPage: React.FC = () => {
   const [reportMessage, setReportMessage] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [result, setResult] = useState<BalanceSheetResult | null>(null);
+  const [ranMeta, setRanMeta] = useState<{
+    reportMessage: string;
+    generatedAt: string;
+  } | null>(null);
 
   const handleRunReport = () => {
     const computed = computeBalanceSheet(
@@ -39,24 +44,29 @@ export const BalanceSheetReportPage: React.FC = () => {
       vendors,
       bankTransactions,
       { propertyId, asOfDate, basis },
-      { bankAccounts, bankDeposits }
+      { bankAccounts, bankDeposits, scenarioContext }
     );
     setResult(computed);
+    setRanMeta({
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+    });
     setHasRun(true);
   };
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result) return;
+    if (!result || !ranMeta) return;
     void exportFinancialReport(format, {
-      fileBaseName: `balance-sheet-${basis.toLowerCase()}`,
-      reportName: `Balance sheet (${basis} basis)`,
+      fileBaseName: `balance-sheet-${result.basis.toLowerCase()}`,
+      reportName: `Balance sheet (${result.basis} basis)`,
       companyHeader: resolveHeaderCompany(reportSettings),
+      generatedAt: ranMeta.generatedAt,
       filters: [
         { label: 'Property', value: result.propertyLabel },
         { label: 'As Of Date', value: result.asOfDate },
-        { label: 'Accounting Basis', value: basis },
+        { label: 'Accounting Basis', value: result.basis },
       ],
-      reportMessage,
+      reportMessage: ranMeta.reportMessage,
       headers: ['Section', 'Account', 'Amount'],
       rows: [
         ...result.assets.map((a) => ['Assets', a.label, a.amount.toFixed(2)]),

@@ -16,15 +16,40 @@ export const LEASE_ACCOUNTS: Array<{ id: string; name: string }> = [
 ];
 
 export function parseUsDate(dateStr: string): number {
-  const parts = dateStr.trim().split('/');
-  if (parts.length !== 3) return 0;
+  if (typeof dateStr !== 'string') return 0;
+  const trimmed = dateStr.trim();
+  if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(trimmed)) return 0;
+  const parts = trimmed.split('/');
   const month = Number(parts[0]);
   const day = Number(parts[1]);
   const year = Number(parts[2]);
-  if (!Number.isFinite(month) || !Number.isFinite(day) || !Number.isFinite(year)) {
+  if (
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    !Number.isInteger(year) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    year < 1900 ||
+    year > 2200
+  ) {
     return 0;
   }
-  return new Date(year, month - 1, day).getTime();
+  const candidate = new Date(year, month - 1, day);
+  if (
+    candidate.getFullYear() !== year ||
+    candidate.getMonth() !== month - 1 ||
+    candidate.getDate() !== day
+  ) {
+    return 0;
+  }
+  return candidate.getTime();
+}
+
+export function isValidUsDate(dateStr: string | undefined | null): boolean {
+  if (!dateStr) return false;
+  return parseUsDate(dateStr) > 0;
 }
 
 export function computeCurrentBalance(entries: LeaseTransaction[]): number {

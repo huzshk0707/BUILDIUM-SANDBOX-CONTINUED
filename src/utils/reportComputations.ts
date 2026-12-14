@@ -11,24 +11,30 @@ import { SANDBOX_NOW } from './clock';
 import { isAuthoritativePostingBill } from './billPayments';
 import { computeLeaseChargeBalances } from './arAllocation';
 
+import { isValidUsDate, parseUsDate as parseStrictUsDateMs } from './ledger';
+
 export type CashFlowDateRangeOption =
   | 'Year to Date'
   | 'Current Month'
   | 'Current Quarter'
   | 'Current Year'
   | 'Last Month'
-  | 'Last Quarter';
+  | 'Last Quarter'
+  | 'Custom';
 
 export type CashFlowIntervalOption = 'Month' | 'Quarter' | 'Year' | 'None';
 
+export function tryParseUsDate(dateStr: string): Date | null {
+  const ms = parseStrictUsDateMs(dateStr);
+  if (!ms) return null;
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0);
+}
+
 export function parseUsDate(dateStr: string): Date {
-  const parts = dateStr.trim().split('/');
-  if (parts.length !== 3) return new Date(SANDBOX_NOW.getTime());
-  const month = Number(parts[0]);
-  const day = Number(parts[1]);
-  const year = Number(parts[2]);
-  if (!month || !day || !year) return new Date(SANDBOX_NOW.getTime());
-  return new Date(year, month - 1, day, 12, 0, 0);
+  const parsed = tryParseUsDate(dateStr);
+  if (!parsed) return new Date(SANDBOX_NOW.getTime());
+  return parsed;
 }
 
 export function diffDays(later: Date, earlier: Date): number {
@@ -39,13 +45,24 @@ export function diffDays(later: Date, earlier: Date): number {
 
 export function resolveDateRange(
   range: CashFlowDateRangeOption,
-  now: Date = SANDBOX_NOW
+  now: Date = SANDBOX_NOW,
+  customFromDate?: string,
+  customToDate?: string
 ): { fromDate: string; toDate: string; periodLabel: string } {
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const day = now.getDate();
 
   switch (range) {
+    case 'Custom': {
+      const from = customFromDate?.trim() || `${month}/1/${year}`;
+      const to = customToDate?.trim() || `${month}/${day}/${year}`;
+      return {
+        fromDate: from,
+        toDate: to,
+        periodLabel: `${from} - ${to}`,
+      };
+    }
     case 'Year to Date':
       return { fromDate: `1/1/${year}`, toDate: `${month}/${day}/${year}`, periodLabel: `YTD ${year}` };
     case 'Current Month':
@@ -363,7 +380,14 @@ export function computeUnpaidBillsByProperty(
 ): UnpaidBillsReportResult {
   const vendorMap = new Map(vendors.map((v) => [v.id, v]));
   const propMap = new Map(properties.map((p) => [p.id, p]));
-  const asOf = parseUsDate(filters.asOfDate);
+  const asOf = tryParseUsDate(filters.asOfDate);
+  if (!asOf) {
+    return {
+      rows: [],
+      summaryRows: [],
+      grandTotal: { total: 0, current: 0, days1To30: 0, days31To60: 0, over60: 0 },
+    };
+  }
 
   const rows: UnpaidBillReportRow[] = [];
 
@@ -372,7 +396,7 @@ export function computeUnpaidBillsByProperty(
     if (bill.status === 'Paid') continue;
 
     // Bill must exist on or before asOfDate
-    const billDate = parseUsDate(bill.date);
+    const billDate = tryParseUsDate(bill.date);
     if (!billDate || diffDays(asOf, billDate) < 0) continue;
 
     if (filters.vendorIds.length > 0 && !filters.vendorIds.includes(bill.vendorId)) {
@@ -516,7 +540,20 @@ export function computeDelinquentTenants(
   const unitMap = new Map(units.map((u) => [u.id, u]));
   const tenantMap = new Map(tenants.map((t) => [t.id, t]));
   const propMap = new Map(properties.map((p) => [p.id, p]));
-  const asOf = parseUsDate(filters.asOfDate);
+  const asOf = tryParseUsDate(filters.asOfDate);
+  if (!asOf || !isValidUsDate(filters.asOfDate)) {
+    return {
+      rows: [],
+      propertyTotals: {
+        propertyName: propMap.get(filters.propertyId)?.name ?? 'All properties',
+        total: 0,
+        days0To30: 0,
+        days31To60: 0,
+        days61To90: 0,
+        days91Plus: 0,
+      },
+    };
+  }
 
   const rows: DelinquentTenantRow[] = [];
 

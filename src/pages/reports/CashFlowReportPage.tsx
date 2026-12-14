@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronDown, Search, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -17,8 +17,13 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { exportFinancialReport } from '../../utils/reportExport';
+import {
+  exportFinancialReport,
+  formatExportTimestamp,
+  type FinancialReportFilterEntry,
+} from '../../utils/reportExport';
 import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
+import { isValidUsDate, parseUsDate } from '../../utils/ledger';
 
 const DATE_RANGE_OPTIONS: CashFlowDateRangeOption[] = [
   'Year to Date',
@@ -27,9 +32,65 @@ const DATE_RANGE_OPTIONS: CashFlowDateRangeOption[] = [
   'Current Year',
   'Last Month',
   'Last Quarter',
+  'Custom',
 ];
 
 const INTERVAL_OPTIONS: CashFlowIntervalOption[] = ['Month', 'Quarter', 'Year', 'None'];
+
+interface FrozenCashFlowRunSnapshot {
+  result: LiveCashFlowReportResult;
+  basis: 'Cash' | 'Accrual';
+  dateRange: CashFlowDateRangeOption;
+  interval: CashFlowIntervalOption;
+  unitSummary: string;
+  showNetIncomeDetails: boolean;
+  reportMessage: string;
+  generatedAt: string;
+  filters: FinancialReportFilterEntry[];
+}
+
+function buildCashFlowExportRows(
+  res: LiveCashFlowReportResult,
+  showNetIncomeDetails: boolean
+): { rows: Array<[string, string]>; totalsRows: Array<[string, string]> } {
+  const rows: Array<[string, string]> = [];
+  rows.push(['Net Income', res.netIncome.toFixed(2)]);
+  if (showNetIncomeDetails) {
+    rows.push(['  Operating cash receipts', res.operatingCashReceipts.toFixed(2)]);
+    rows.push(['  Operating cash disbursements', (-res.operatingCashDisbursements).toFixed(2)]);
+  }
+  for (const adj of res.operatingAdjustments) {
+    rows.push([`  ${adj.label}`, adj.amount.toFixed(2)]);
+  }
+  rows.push(['Net cash provided - Operating activities', res.netCashOperating.toFixed(2)]);
+
+  if (res.investingActivities.length > 0) {
+    for (const item of res.investingActivities) {
+      rows.push([`  ${item.label}`, item.amount.toFixed(2)]);
+    }
+    rows.push(['Net cash provided - Investing activities', res.netCashInvesting.toFixed(2)]);
+  }
+
+  if (res.financingActivities.length > 0) {
+    for (const item of res.financingActivities) {
+      rows.push([`  ${item.label}`, item.amount.toFixed(2)]);
+    }
+    rows.push(['Net cash provided - Financing activities', res.netCashFinancing.toFixed(2)]);
+  }
+
+  rows.push(['Net increase (decrease) in cash', res.netIncreaseInCash.toFixed(2)]);
+  rows.push(['Cash as of period start', res.cashPeriodStart.toFixed(2)]);
+
+  const totalsRows: Array<[string, string]> = [
+    ['Cash as of period end', res.cashPeriodEnd.toFixed(2)],
+  ];
+  if (Math.abs(res.undepositedFundsEnding) >= 0.005) {
+    totalsRows.push(['  Undeposited Funds (included in ending cash)', res.undepositedFundsEnding.toFixed(2)]);
+    totalsRows.push(['  Bank Accounts Cash (included in ending cash)', res.bankCashEnding.toFixed(2)]);
+  }
+
+  return { rows, totalsRows };
+}
 
 export const CashFlowReportPage: React.FC = () => {
   const properties = useAppStore((s) => s.properties);
@@ -37,22 +98,23 @@ export const CashFlowReportPage: React.FC = () => {
   const leases = useAppStore((s) => s.leases);
   const vendorBills = useAppStore((s) => s.vendorBills);
   const vendors = useAppStore((s) => s.vendors);
+  const bankAccounts = useAppStore((s) => s.bankAccounts);
   const bankTransactions = useAppStore((s) => s.bankTransactions);
+  const bankDeposits = useAppStore((s) => s.bankDeposits);
   const cashFlowRecords = useAppStore((s) => s.cashFlowRecords);
   const reportSettings = useAppStore((s) => s.reportSettings);
+  const scenarioContext = useAppStore((s) => s.scenarioContext);
 
   const [propertyFilter, setPropertyFilter] = useState<string>('all');
-  const [selectedUnits, setSelectedUnits] = useState<string[]>([
-    'property-level',
-    'unit-a',
-    'unit-b',
-    'unit-training-05',
-  ]);
   const [dateRange, setDateRange] = useState<CashFlowDateRangeOption>('Year to Date');
+  const initialResolved = resolveDateRange('Year to Date');
+  const [customFromDate, setCustomFromDate] = useState<string>(initialResolved.fromDate);
+  const [customToDate, setCustomToDate] = useState<string>(initialResolved.toDate);
   const [interval, setInterval] = useState<CashFlowIntervalOption>('Quarter');
   const [basis, setBasis] = useState<'Cash' | 'Accrual'>('Cash');
   const [showNetIncomeDetails, setShowNetIncomeDetails] = useState(false);
   const [reportMessage, setReportMessage] = useState('');
+  const [dateError, setDateError] = useState<string | null>(null);
 
   const [openMenu, setOpenMenu] = useState<
     null | 'property' | 'unit' | 'dateRange' | 'interval'
@@ -60,9 +122,40 @@ export const CashFlowReportPage: React.FC = () => {
   const [unitSearch, setUnitSearch] = useState('');
 
   const [hasRun, setHasRun] = useState(false);
-  const [result, setResult] = useState<LiveCashFlowReportResult | null>(null);
+  const [ranSnapshot, setRanSnapshot] = useState<FrozenCashFlowRunSnapshot | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Dynamically derive available units for the active property selection + Property Level
+  const unitOptions = useMemo(() => {
+    if (propertyFilter === 'company') {
+      return [{ id: 'property-level', label: 'Company Level' }];
+    }
+    const matchingUnits =
+      propertyFilter === 'all'
+        ? units
+        : units.filter((u) => u.propertyId === propertyFilter);
+    const propNameById = new Map(properties.map((p) => [p.id, p.name]));
+    return [
+      { id: 'property-level', label: 'Property Level' },
+      ...matchingUnits.map((u) => ({
+        id: u.id,
+        label:
+          propertyFilter === 'all' && properties.length > 1
+            ? `${propNameById.get(u.propertyId) ?? u.propertyId} - ${u.label}`
+            : u.label,
+      })),
+    ];
+  }, [propertyFilter, properties, units]);
+
+  const [selectedUnits, setSelectedUnits] = useState<string[]>(() =>
+    unitOptions.map((u) => u.id)
+  );
+
+  // Keep selectedUnits aligned when property selection or unit list changes
+  useEffect(() => {
+    setSelectedUnits(unitOptions.map((u) => u.id));
+  }, [unitOptions]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -75,21 +168,16 @@ export const CashFlowReportPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [openMenu]);
 
-  const resolvedRange = resolveDateRange(dateRange);
+  const resolvedRange = resolveDateRange(dateRange, undefined, customFromDate, customToDate);
+  const displayFromDate = dateRange === 'Custom' ? customFromDate : resolvedRange.fromDate;
+  const displayToDate = dateRange === 'Custom' ? customToDate : resolvedRange.toDate;
 
   const propertyLabel =
     propertyFilter === 'all'
       ? 'All'
-      : propertyFilter === 'owner-hidden'
-        ? 'Owner hidden'
-        : properties.find((p) => p.id === propertyFilter)?.name ?? 'Sample property';
-
-  const unitOptions = [
-    { id: 'property-level', label: 'Property Level' },
-    { id: 'unit-a', label: 'Unit A' },
-    { id: 'unit-b', label: 'Unit B' },
-    { id: 'unit-training-05', label: 'TRAINING-05' },
-  ];
+      : propertyFilter === 'company'
+        ? 'Company'
+        : properties.find((p) => p.id === propertyFilter)?.name ?? 'Property';
 
   const filteredUnitOptions = unitOptions.filter((u) =>
     u.label.toLowerCase().includes(unitSearch.trim().toLowerCase())
@@ -100,11 +188,39 @@ export const CashFlowReportPage: React.FC = () => {
       ? 'Select...'
       : selectedUnits.length === unitOptions.length
         ? `All (${unitOptions.length})`
-        : `${
-            unitOptions.find((u) => u.id === selectedUnits[0])?.label ?? 'Unit'
-          } (${selectedUnits.length})`;
+        : selectedUnits.length === 1
+          ? unitOptions.find((u) => u.id === selectedUnits[0])?.label ?? '1 unit'
+          : `${unitOptions.find((u) => u.id === selectedUnits[0])?.label ?? 'Unit'} (+${
+              selectedUnits.length - 1
+            })`;
+
+  const handleSelectDateRange = (opt: CashFlowDateRangeOption) => {
+    if (opt !== 'Custom') {
+      const next = resolveDateRange(opt);
+      setCustomFromDate(next.fromDate);
+      setCustomToDate(next.toDate);
+    }
+    setDateRange(opt);
+    setDateError(null);
+    setOpenMenu(null);
+  };
 
   const handleRunReport = () => {
+    if (dateRange === 'Custom') {
+      if (!isValidUsDate(customFromDate) || !isValidUsDate(customToDate)) {
+        setDateError('Enter valid From and To dates in MM/DD/YYYY format.');
+        return;
+      }
+      if (parseUsDate(customFromDate) > parseUsDate(customToDate)) {
+        setDateError('From date must be on or before To date.');
+        return;
+      }
+    }
+    setDateError(null);
+
+    const isAllUnitsSelected =
+      selectedUnits.length === 0 || selectedUnits.length === unitOptions.length;
+
     const computed = computeLiveCashFlowStatement(
       cashFlowRecords,
       properties,
@@ -114,40 +230,74 @@ export const CashFlowReportPage: React.FC = () => {
       vendors,
       bankTransactions,
       {
-        propertyId: propertyFilter === 'owner-hidden' ? 'prop-sample' : propertyFilter,
-        unitIds: selectedUnits,
+        propertyId: propertyFilter,
+        unitIds: isAllUnitsSelected ? [] : selectedUnits,
+        explicitUnitFilter: !isAllUnitsSelected,
         dateRange,
         interval,
         basis,
+        customFromDate: dateRange === 'Custom' ? customFromDate.trim() : undefined,
+        customToDate: dateRange === 'Custom' ? customToDate.trim() : undefined,
+      },
+      {
+        bankAccounts,
+        bankDeposits,
+        scenarioContext,
       }
     );
-    setResult(computed);
+
+    if (computed.validationError) {
+      setDateError(computed.validationError);
+      return;
+    }
+
+    const frozenFilters: FinancialReportFilterEntry[] = [
+      { label: 'Property', value: computed.propertyName },
+      { label: 'Units', value: unitTriggerLabel },
+      { label: 'Period', value: `${computed.fromDate} - ${computed.toDate} (${dateRange})` },
+      { label: 'Basis', value: basis },
+    ];
+
+    setRanSnapshot({
+      result: computed,
+      basis,
+      dateRange,
+      interval,
+      unitSummary: unitTriggerLabel,
+      showNetIncomeDetails,
+      reportMessage: reportMessage.trim(),
+      generatedAt: formatExportTimestamp(),
+      filters: frozenFilters,
+    });
     setHasRun(true);
   };
 
   const handleExport = (format: ReportExportFormat) => {
-    if (!result || !result.hasResults) return;
+    if (!ranSnapshot || !ranSnapshot.result.hasResults) return;
+    const { result: snapResult, basis: snapBasis, showNetIncomeDetails: snapShowDetails } =
+      ranSnapshot;
+    const { rows, totalsRows } = buildCashFlowExportRows(snapResult, snapShowDetails);
     void exportFinancialReport(format, {
-      fileBaseName: `cash-flow-statement-${basis.toLowerCase()}`,
+      fileBaseName: `cash-flow-statement-${snapBasis.toLowerCase()}`,
       reportName: 'Cash flow statement',
       companyHeader: resolveHeaderCompany(reportSettings),
-      filters: [
-        { label: 'Property', value: result.propertyName },
-        { label: 'Units', value: unitTriggerLabel },
-        { label: 'Period', value: `${result.fromDate} - ${result.toDate} (${dateRange})` },
-        { label: 'Basis', value: basis },
-      ],
-      reportMessage,
-      headers: ['Line Item', result.periodLabel],
-      rows: [
-        ['Net Income', result.netIncome.toFixed(2)],
-        ['Net cash provided - Operating activities', result.netCashOperating.toFixed(2)],
-        ['Net increase (decrease) in cash', result.netIncreaseInCash.toFixed(2)],
-        ['Cash as of period start', result.cashPeriodStart.toFixed(2)],
-      ],
-      totalsRows: [['Cash as of period end', result.cashPeriodEnd.toFixed(2)]],
+      generatedAt: ranSnapshot.generatedAt,
+      filters: ranSnapshot.filters,
+      reportMessage: ranSnapshot.reportMessage,
+      headers: ['Line Item', snapResult.periodLabel],
+      rows,
+      totalsRows,
     });
   };
+
+  const result = ranSnapshot?.result ?? null;
+  const isExtendedSandboxBreakdown =
+    ranSnapshot != null &&
+    (ranSnapshot.dateRange === 'Custom' ||
+      ranSnapshot.result.operatingAdjustments.length > 0 ||
+      ranSnapshot.result.financingActivities.length > 0 ||
+      ranSnapshot.result.investingActivities.length > 0 ||
+      ranSnapshot.showNetIncomeDetails);
 
   return (
     <div ref={containerRef} className="px-7 pt-6 pb-12">
@@ -224,21 +374,21 @@ export const CashFlowReportPage: React.FC = () => {
                     </button>
                   ))}
                   <div className="px-3.5 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-[#7a8692] uppercase">
-                    RENTAL OWNERS
+                    COMPANY
                   </div>
                   <button
                     type="button"
                     role="option"
-                    aria-selected={propertyFilter === 'owner-hidden'}
+                    aria-selected={propertyFilter === 'company'}
                     onClick={() => {
-                      setPropertyFilter('owner-hidden');
+                      setPropertyFilter('company');
                       setOpenMenu(null);
                     }}
                     className={`w-full px-3.5 py-2 text-left text-[13px] hover:bg-[#f2f6f9] ${
-                      propertyFilter === 'owner-hidden' ? 'bg-[#eef4f8] font-medium' : ''
+                      propertyFilter === 'company' ? 'bg-[#eef4f8] font-medium' : ''
                     }`}
                   >
-                    Owner hidden
+                    Company
                   </button>
                 </div>
               )}
@@ -279,7 +429,7 @@ export const CashFlowReportPage: React.FC = () => {
               {openMenu === 'unit' && (
                 <div
                   role="listbox"
-                  className="absolute left-0 z-30 mt-1 w-[240px] rounded-[4px] border border-[#cfd6dd] bg-white shadow-[0_6px_18px_rgba(16,24,40,0.14)]"
+                  className="absolute left-0 z-30 mt-1 w-[260px] rounded-[4px] border border-[#cfd6dd] bg-white shadow-[0_6px_18px_rgba(16,24,40,0.14)]"
                 >
                   <div className="relative border-b border-[#e2e7ec] p-2">
                     <Search className="pointer-events-none absolute top-1/2 left-4 h-3.5 w-3.5 -translate-y-1/2 text-[#8a96a3]" />
@@ -324,7 +474,7 @@ export const CashFlowReportPage: React.FC = () => {
                             }
                             className="h-4 w-4 rounded border-[#cfd6dd] accent-[#66b376]"
                           />
-                          <span>{u.label}</span>
+                          <span className="truncate">{u.label}</span>
                         </label>
                       );
                     })}
@@ -362,10 +512,7 @@ export const CashFlowReportPage: React.FC = () => {
                       type="button"
                       role="option"
                       aria-selected={dateRange === opt}
-                      onClick={() => {
-                        setDateRange(opt);
-                        setOpenMenu(null);
-                      }}
+                      onClick={() => handleSelectDateRange(opt)}
                       className={`w-full px-3.5 py-2 text-left text-[13px] hover:bg-[#f2f6f9] ${
                         dateRange === opt
                           ? 'bg-[#eef4f8] font-medium text-[#22292f]'
@@ -380,40 +527,74 @@ export const CashFlowReportPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="w-[116px]">
-            <label className="mb-1.5 block text-[10.5px] font-semibold tracking-wide text-[#5c6873] uppercase">
+          <div className="w-[120px]">
+            <label
+              htmlFor="cash-flow-from-date"
+              className="mb-1.5 block text-[10.5px] font-semibold tracking-wide text-[#5c6873] uppercase"
+            >
               FROM
             </label>
             <div className="relative">
               <input
+                id="cash-flow-from-date"
                 type="text"
                 data-testid="reports.cash-flow.input.from-date"
-                value={resolvedRange.fromDate}
-                disabled
-                readOnly
-                className="w-full rounded-[3px] border border-[#dce1e6] bg-[#f4f6f8] py-2 pr-8 pl-3 text-[13px] text-[#8a96a3]"
+                value={displayFromDate}
+                onChange={(e) => {
+                  setCustomFromDate(e.target.value);
+                  if (dateRange !== 'Custom') setDateRange('Custom');
+                  setDateError(null);
+                }}
+                placeholder="MM/DD/YYYY"
+                className={`w-full rounded-[3px] border py-2 pr-8 pl-3 text-[13px] focus:border-[#2974a6] focus:outline-none ${
+                  dateRange === 'Custom'
+                    ? 'border-[#cfd6dd] bg-white text-[#22292f]'
+                    : 'border-[#dce1e6] bg-[#fafbfc] text-[#46535f]'
+                }`}
               />
-              <Calendar className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#a0acb8]" />
+              <Calendar className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8a96a3]" />
             </div>
           </div>
 
-          <div className="w-[116px]">
-            <label className="mb-1.5 block text-[10.5px] font-semibold tracking-wide text-[#5c6873] uppercase">
+          <div className="w-[120px]">
+            <label
+              htmlFor="cash-flow-to-date"
+              className="mb-1.5 block text-[10.5px] font-semibold tracking-wide text-[#5c6873] uppercase"
+            >
               TO
             </label>
             <div className="relative">
               <input
+                id="cash-flow-to-date"
                 type="text"
                 data-testid="reports.cash-flow.input.to-date"
-                value={resolvedRange.toDate}
-                disabled
-                readOnly
-                className="w-full rounded-[3px] border border-[#dce1e6] bg-[#f4f6f8] py-2 pr-8 pl-3 text-[13px] text-[#8a96a3]"
+                value={displayToDate}
+                onChange={(e) => {
+                  setCustomToDate(e.target.value);
+                  if (dateRange !== 'Custom') setDateRange('Custom');
+                  setDateError(null);
+                }}
+                placeholder="MM/DD/YYYY"
+                className={`w-full rounded-[3px] border py-2 pr-8 pl-3 text-[13px] focus:border-[#2974a6] focus:outline-none ${
+                  dateRange === 'Custom'
+                    ? 'border-[#cfd6dd] bg-white text-[#22292f]'
+                    : 'border-[#dce1e6] bg-[#fafbfc] text-[#46535f]'
+                }`}
               />
-              <Calendar className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#a0acb8]" />
+              <Calendar className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8a96a3]" />
             </div>
           </div>
         </div>
+
+        {dateError && (
+          <div
+            role="alert"
+            data-testid="reports.cash-flow.error.date-range"
+            className="mt-2.5 rounded-[3px] border border-[#f2c4c0] bg-[#fdf3f2] px-3 py-1.5 text-[12.5px] text-[#a93226]"
+          >
+            {dateError}
+          </div>
+        )}
 
         {/* Row 2: INTERVAL, ACCOUNTING BASIS, INCLUDE */}
         <div className="mt-4 flex flex-wrap items-end gap-5">
@@ -511,9 +692,9 @@ export const CashFlowReportPage: React.FC = () => {
         </div>
       </ReportFilterCard>
 
-      {hasRun && result && (
+      {hasRun && result && ranSnapshot && (
         <div className="pdf-print-target">
-          <div className="mx-auto max-w-[560px]">
+          <div className="mx-auto max-w-[640px]">
             <ReportResultsCard>
               {!result.hasResults ? (
                 <div className="px-6 py-8 text-center text-[13px] text-[#6d7985]">
@@ -521,9 +702,31 @@ export const CashFlowReportPage: React.FC = () => {
                 </div>
               ) : (
                 <div className="px-5 py-5">
-                  <div className="mb-3 text-[12.5px] font-medium text-[#22292f]">
-                    {result.propertyName}
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[13px] font-semibold text-[#22292f]">
+                        {result.propertyName}
+                      </div>
+                      <div className="text-[11.5px] text-[#5c6873]">
+                        {result.fromDate} – {result.toDate} · {ranSnapshot.basis} basis ·{' '}
+                        {ranSnapshot.unitSummary}
+                      </div>
+                    </div>
+                    {isExtendedSandboxBreakdown && (
+                      <span
+                        data-testid="reports.cash-flow.badge.sandbox-only"
+                        className="shrink-0 rounded-[3px] border border-[#cde0ee] bg-[#eef6fc] px-2 py-0.5 text-[10.5px] font-semibold tracking-wide text-[#1f5d87] uppercase"
+                      >
+                        Sandbox-only extended view
+                      </span>
+                    )}
                   </div>
+
+                  {ranSnapshot.reportMessage && (
+                    <div className="mb-3 rounded-[3px] border border-[#e2e7ec] bg-[#f8fafb] px-3 py-2 text-[12px] text-[#3f4a54]">
+                      {ranSnapshot.reportMessage}
+                    </div>
+                  )}
 
                   <table
                     data-testid="reports.cash-flow.results.table"
@@ -545,13 +748,50 @@ export const CashFlowReportPage: React.FC = () => {
                       </tr>
                       <tr
                         data-testid="reports.cash-flow.results.row.net-income"
-                        className="cursor-pointer hover:bg-[#fafbfc]"
+                        className="hover:bg-[#fafbfc]"
                       >
                         <td className="py-1.5 pr-3 pl-6 text-[#22292f]">Net Income</td>
-                        <td className="px-3 py-1.5 text-right text-[#22292f]">
+                        <td className="px-3 py-1.5 text-right font-mono text-[#22292f]">
                           {formatCurrency(result.netIncome)}
                         </td>
                       </tr>
+
+                      {ranSnapshot.showNetIncomeDetails && (
+                        <>
+                          <tr
+                            data-testid="reports.cash-flow.results.row.cash-receipts"
+                            className="text-[12.5px] text-[#46535f]"
+                          >
+                            <td className="py-1 pr-3 pl-9">Operating cash receipts</td>
+                            <td className="px-3 py-1 text-right font-mono">
+                              {formatCurrency(result.operatingCashReceipts)}
+                            </td>
+                          </tr>
+                          <tr
+                            data-testid="reports.cash-flow.results.row.cash-disbursements"
+                            className="text-[12.5px] text-[#46535f]"
+                          >
+                            <td className="py-1 pr-3 pl-9">Operating cash disbursements</td>
+                            <td className="px-3 py-1 text-right font-mono">
+                              {formatCurrency(-result.operatingCashDisbursements)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+
+                      {result.operatingAdjustments.map((adj) => (
+                        <tr
+                          key={adj.id}
+                          data-testid={`reports.cash-flow.results.row.${adj.id}`}
+                          className="text-[12.5px] text-[#3f4a54]"
+                        >
+                          <td className="py-1 pr-3 pl-6">{adj.label}</td>
+                          <td className="px-3 py-1 text-right font-mono">
+                            {formatCurrency(adj.amount)}
+                          </td>
+                        </tr>
+                      ))}
+
                       <tr
                         data-testid="reports.cash-flow.results.row.net-cash-operating"
                         className="border-b border-[#e2e7ec]"
@@ -559,21 +799,80 @@ export const CashFlowReportPage: React.FC = () => {
                         <td className="px-3 pt-1.5 pb-3 font-medium text-[#22292f]">
                           Net cash provided - Operating activities
                         </td>
-                        <td className="px-3 pt-1.5 pb-3 text-right font-medium text-[#22292f]">
+                        <td className="px-3 pt-1.5 pb-3 text-right font-mono font-medium text-[#22292f]">
                           {formatCurrency(result.netCashOperating)}
                         </td>
                       </tr>
+
+                      {result.investingActivities.length > 0 && (
+                        <>
+                          <tr>
+                            <td colSpan={2} className="px-3 pt-3 pb-1 font-medium text-[#22292f]">
+                              Investing activities
+                            </td>
+                          </tr>
+                          {result.investingActivities.map((item) => (
+                            <tr key={item.id}>
+                              <td className="py-1 pr-3 pl-6 text-[#22292f]">{item.label}</td>
+                              <td className="px-3 py-1 text-right font-mono text-[#22292f]">
+                                {formatCurrency(item.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr
+                            data-testid="reports.cash-flow.results.row.net-cash-investing"
+                            className="border-b border-[#e2e7ec]"
+                          >
+                            <td className="px-3 pt-1.5 pb-3 font-medium text-[#22292f]">
+                              Net cash provided - Investing activities
+                            </td>
+                            <td className="px-3 pt-1.5 pb-3 text-right font-mono font-medium text-[#22292f]">
+                              {formatCurrency(result.netCashInvesting)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+
+                      {result.financingActivities.length > 0 && (
+                        <>
+                          <tr>
+                            <td colSpan={2} className="px-3 pt-3 pb-1 font-medium text-[#22292f]">
+                              Financing activities
+                            </td>
+                          </tr>
+                          {result.financingActivities.map((item) => (
+                            <tr key={item.id}>
+                              <td className="py-1 pr-3 pl-6 text-[#22292f]">{item.label}</td>
+                              <td className="px-3 py-1 text-right font-mono text-[#22292f]">
+                                {formatCurrency(item.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr
+                            data-testid="reports.cash-flow.results.row.net-cash-financing"
+                            className="border-b border-[#e2e7ec]"
+                          >
+                            <td className="px-3 pt-1.5 pb-3 font-medium text-[#22292f]">
+                              Net cash provided - Financing activities
+                            </td>
+                            <td className="px-3 pt-1.5 pb-3 text-right font-mono font-medium text-[#22292f]">
+                              {formatCurrency(result.netCashFinancing)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+
                       <tr data-testid="reports.cash-flow.results.row.net-increase">
                         <td className="px-3 pt-3 pb-1.5 font-medium text-[#22292f]">
                           Net increase (decrease) in cash
                         </td>
-                        <td className="px-3 pt-3 pb-1.5 text-right font-medium text-[#22292f]">
+                        <td className="px-3 pt-3 pb-1.5 text-right font-mono font-medium text-[#22292f]">
                           {formatCurrency(result.netIncreaseInCash)}
                         </td>
                       </tr>
                       <tr data-testid="reports.cash-flow.results.row.cash-start">
                         <td className="px-3 py-1.5 text-[#22292f]">Cash as of period start</td>
-                        <td className="px-3 py-1.5 text-right text-[#22292f]">
+                        <td className="px-3 py-1.5 text-right font-mono text-[#22292f]">
                           {formatCurrency(result.cashPeriodStart)}
                         </td>
                       </tr>
@@ -581,12 +880,30 @@ export const CashFlowReportPage: React.FC = () => {
                         <td className="px-3 pt-1.5 pb-3 font-semibold text-[#22292f]">
                           Cash as of period end
                         </td>
-                        <td className="px-3 pt-1.5 pb-3 text-right font-semibold text-[#22292f]">
+                        <td className="px-3 pt-1.5 pb-3 text-right font-mono font-semibold text-[#22292f]">
                           {formatCurrency(result.cashPeriodEnd)}
                         </td>
                       </tr>
                     </tbody>
                   </table>
+
+                  {Math.abs(result.undepositedFundsEnding) >= 0.005 && (
+                    <div
+                      data-testid="reports.cash-flow.note.undeposited-funds"
+                      className="mt-3 rounded-[3px] border border-[#dce6ef] bg-[#f5f9fc] px-3 py-2 text-[12px] text-[#355166]"
+                    >
+                      Ending cash includes{' '}
+                      <span className="font-mono font-semibold">
+                        {formatCurrency(result.undepositedFundsEnding)}
+                      </span>{' '}
+                      in Undeposited Funds and{' '}
+                      <span className="font-mono font-semibold">
+                        {formatCurrency(result.bankCashEnding)}
+                      </span>{' '}
+                      in Bank Accounts. Recording a bank deposit reclassifies funds without
+                      duplicating income.
+                    </div>
+                  )}
                 </div>
               )}
             </ReportResultsCard>
