@@ -1,8 +1,11 @@
-# Builder Prompt Inbox — Phase 8D handoff
+# Builder Prompt Inbox — Phase 8E verification
 
-Active application: **huzshk0707/BUILD-GIT-SANDBOX**, private main. Public prompt mirror is read-only for implementation. Do not merge or check out this documentation branch.
+Active application: **huzshk0707/BUILD-GIT-SANDBOX**, private main. Public mirror hosts instructions only. Do not checkout or merge this documentation branch.
 
-Current prompt: [Phase 8C.1 + Phase 8D](./phase-08d.md).
-**Prerequisite: project owner approves and merges Phase 8C PR #4 first.** Reviewed head ccc67201234bec4e4234083fdc76a53bd7f32228, CI 49341678940 successful. Until then, do not start Phase 8D. Never merge the application PR yourself. Open a new implementation PR from reviewed main; stop after 8D.
+Current approved handoff: [Phase 8E — Complete 96-assignment verification](./phase-08e.md).
 
-Previous [Phase 8C](./phase-08c.md) is archived. Final document creation remains deferred until approved dataset. Only Live and Task in final release; no actual tenant data here. Do not sync the public application main.
+**Prerequisite: project owner approves and merges Phase 8D PR #5.** Reviewed head 046f28721108fbec4afbb34f6fbb5e949a3118b5, CI 49352134326 passed. Until then do not start Phase 8E. Do not merge yourself. Stop after Phase 8E; open a new implementation PR.
+
+Archived prompts: [8C](./phase-08c.md), [8C.1 + 8D](./phase-08d.md).
+
+Final master dataset, remapping, supporting-document authoring and two-mode release remain Phase 9. Do not expose private data or synchronize public application main.
