@@ -4,15 +4,16 @@ Status: approved for implementation after Phase 8B. This is the complete current
 
 ## 1. Baseline and repository boundaries
 
-Active application: https://github.com/huzshk0707/BUILDIUM-SANDBOX-CONTINUED (main).
-Verified Phase 8B commit: 8443d313df5ec9f76a0f968fc8d5a7c3e1e34f15.
-Successful CI: https://github.com/huzshk0707/BUILDIUM-SANDBOX-CONTINUED/actions/runs/49285204067.
+Active application and only authorized development destination: https://github.com/huzshk0707/BUILD-GIT-SANDBOX (private repository, main).
+Verified imported Phase 8B baseline: d035b17d8b606ef98a494f27cc172f5a680e5442. Its tree 6dab6a88b3b00f9f45224f9b23980f5bbc8324d5 is exactly identical to continued-repository source commit 8443d313df5ec9f76a0f968fc8d5a7c3e1e34f15 (478 tracked files).
+Source snapshot successful CI: https://github.com/huzshk0707/BUILDIUM-SANDBOX-CONTINUED/actions/runs/49285204067.
+Destination CI: https://github.com/huzshk0707/BUILD-GIT-SANDBOX/actions/runs/49294014880. Confirm the destination baseline CI result before proceeding; if it fails, diagnose and correct the verified baseline first. Do not claim passing CI before checking.
 
 Read these instructions from the prompt branch, but implement in the current application workspace on top of the latest reviewed main. Do not check out, reset to, or build the documentation branch. Do not merge this prompt PR. If application main has advanced, identify the new baseline and preserve its legitimate changes.
 
 Preserve the 32 executable transaction assignments, all 162 existing unit tests, 37 Playwright tests, 33 guided exercises, existing assessment history, Live/Practice/Portfolio environments, accounting and document integrity, owner/resident isolation, and every existing property-management module.
 
-Do not migrate into, modify or push BUILD-GIT-SANDBOX. Do not modify BUILDIUM-TUTORIAL. Do not begin Phase 8D, 8E or 9.
+All new development must occur in BUILD-GIT-SANDBOX. Check the authenticated Git origin before changing code; it must be huzshk0707/BUILD-GIT-SANDBOX, not the continued repository. Do not modify, push, mirror, or sync BUILDIUM-SANDBOX-CONTINUED. A later one-way synchronization from BUILD-GIT-SANDBOX to BUILDIUM-SANDBOX-CONTINUED will occur only with explicit project-owner authorization. Preserve repository privacy. Do not modify BUILDIUM-TUTORIAL. Do not begin Phase 8D, 8E or 9.
 
 ## 2. Revised scope: final supporting documents deferred until master dataset approval
 
@@ -27,7 +28,7 @@ The final dataset is not yet fully supplied or approved. This restriction applie
 - Actual report PDF/CSV exports and actual owner packet generation are software outputs, not learner source documents. Continue implementing and testing those fully.
 - Make task descriptions, scenario identities, dates, property/unit/tenant/vendor/owner relationships, expected balances, document requirements and source paths configurable. Resolve names from stable IDs instead of embedding Sample property, Cedar Court or TRAINING-05 in generic graders.
 - Create a document requirements manifest for Phase 9. Defer final source-document authoring until the new dataset and all assignment mappings are approved.
-- Do not introduce actual tenant records or the new property dataset into this public repository. Do not fabricate the final dataset.
+- Do not introduce actual tenant records or the new property dataset yet, even though this repository is private. Do not fabricate the final dataset. Never transfer private tenant data to a public repository; later synchronization must explicitly exclude any private data, and exact public/private mirroring must cease once private records are introduced.
 - Do not prematurely remove current modes or fixtures; their regression tests still matter.
 
 Later phases: 9A exact master dataset and portfolios, 9B adapt all 96 assignment scenarios and recalculate every expected result, 9C create final supporting documents together, 9D simplify to two modes and final release. Existing temporary documents will not be presented as final learner content. These are future requirements, not authorization to start Phase 9.
@@ -211,6 +212,6 @@ Run bun install --frozen-lockfile, bun run lint, bun run test, bun run build, bu
 
 Report Phase 8B metadata/version fixes, 56 new reporting IDs, 88 executable/8 planned, actual calculation and PDF/CSV verification, multi-report grading, report-only state protection, isolation, exact test counts, visuals, deferred source-document manifest, Phase 8D dependencies and final dataset readiness. Report any blocker or incomplete case honestly.
 
-Prepare changes for sync to main in BUILDIUM-SANDBOX-CONTINUED. Stop after Phase 8C; await independent review. No Phase 8D, 8E, Phase 9, repo migration, external payments, emails or real sharing.
+Prepare changes for sync to main in BUILD-GIT-SANDBOX only. Leave BUILDIUM-SANDBOX-CONTINUED unchanged. Stop after Phase 8C; await independent review. No Phase 8D, 8E, Phase 9, repo migration, external payments, emails or real sharing.
 
 Our objective is to complete reusable functionality and assessment now, then configure the approved master dataset and author final supporting documents only once.
