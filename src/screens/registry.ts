@@ -72,6 +72,7 @@ import { CommunicationSubPage } from '../pages/communication/CommunicationSubPag
 import { ESignatureDocumentsPage } from '../pages/files/ESignatureDocumentsPage';
 import { ResidentCenterPage } from '../pages/resident-center/ResidentCenterPage';
 import { SettingsSectionPage } from '../pages/settings/SettingsSectionPage';
+import { TaskModeHubPage } from '../pages/task-mode/TaskModeHubPage';
 import { NAVIGATION_MENUS } from '../data/navigationMenu';
 
 export type ScreenStatus = 'built' | 'placeholder';
@@ -1254,6 +1255,13 @@ const builtEntries: ScreenEntry[] = [
     module: 'utility',
     status: 'built',
     component: BillingPage,
+  },
+  {
+    path: '/task-mode',
+    label: "Pam's Accounting Task Mode",
+    module: 'task-mode',
+    status: 'built',
+    component: TaskModeHubPage,
   },
 ];
 

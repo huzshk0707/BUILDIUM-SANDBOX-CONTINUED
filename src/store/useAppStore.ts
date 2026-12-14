@@ -176,6 +176,14 @@ function buildDefaultScenarioContext(envId: SandboxEnvironmentId): ScenarioAccou
       openingBalanceDate: '12/1/2026',
     });
   }
+  if (envId.startsWith('task-attempt:')) {
+    return createCleanScenarioContext({
+      scenarioId: envId,
+      label: 'Task Mode Isolated Attempt',
+      controlledDate: '11/30/2026',
+      openingBalanceDate: '10/31/2026',
+    });
+  }
   return structuredClone(LEGACY_NOVEMBER_EXERCISE_SCENARIO);
 }
 
@@ -354,8 +362,13 @@ export interface AppStoreState extends SeedData {
     guard?: { environmentId: SandboxEnvironmentId; environmentSwitchToken: number }
   ) => { ok: boolean; draft?: EmailDraft; error?: string };
   deleteEmailDraft: (draftId: string) => void;
-  // Phase 4.1 & 4.2 — Environment & Namespace Isolation
+  // Phase 4.1, 4.2 & 8A — Environment & Namespace Isolation
   switchEnvironment: (envId: SandboxEnvironmentId) => void;
+  initializeTaskAttemptEnvironment: (
+    envId: `task-attempt:${string}`,
+    seedData: SeedData,
+    scenarioContext: ScenarioAccountingContext
+  ) => void;
   resetCurrentEnvironment: () => Promise<{ ok: boolean; error?: string }>;
   resetEnvironment: (envId: SandboxEnvironmentId) => Promise<{ ok: boolean; error?: string }>;
   resetState: () => Promise<{ ok: boolean; error?: string }>;
@@ -1431,6 +1444,49 @@ export const useAppStore = create<AppStoreState>()(
         });
       },
 
+      initializeTaskAttemptEnvironment: (targetEnvId, seedData, scenarioContext) => {
+        const current = get();
+        // 1. Persist outgoing environment cleanly so Live, Practice, Portfolio 2026, or prior attempts are untouched
+        const outgoingSlice = extractPersistedSlice(current);
+        writeRawEnvironmentJson(
+          current.activeEnvironmentId,
+          JSON.stringify({ state: outgoingSlice, version: 0 })
+        );
+
+        // 2. Activate isolated attempt namespace + bump monotonic token
+        const nextToken = current.environmentSwitchToken + 1;
+        setPersistedActiveEnvironmentId(targetEnvId);
+
+        const freshSeed = structuredClone(seedData);
+        const freshContext = structuredClone(scenarioContext);
+
+        const nextState: Partial<AppStoreState> = {
+          ...freshSeed,
+          scenarioContext: freshContext,
+          activeEnvironmentId: targetEnvId,
+          environmentSwitchToken: nextToken,
+          lastEnvironmentError: null,
+          rentRollSortDir: 'asc',
+          globalSearchQuery: '',
+          globalSearchOpen: false,
+          bankToastMessage: null,
+          reportFavorites: [...DEFAULT_REPORT_FAVORITES],
+          portalRole: 'staff',
+          activePortalOwnerId: freshSeed.rentalOwners[0]?.id ?? 'owner-packet-test',
+          activePortalResidentId: freshSeed.tenants[0]?.id ?? '',
+          emailComposer: { ...DEFAULT_EMAIL_COMPOSER },
+        };
+
+        set(nextState);
+
+        // 3. Immediately write the clean attempt state to its isolated storage slot for reload durability
+        const persistedSlice = extractPersistedSlice(get());
+        writeRawEnvironmentJson(
+          targetEnvId,
+          JSON.stringify({ state: persistedSlice, version: 0 })
+        );
+      },
+
       clearEnvironmentError: () => set({ lastEnvironmentError: null }),
 
       resetCurrentEnvironment: () => {
@@ -1896,6 +1952,9 @@ export const useAppStore = create<AppStoreState>()(
       merge: (persistedState, currentState) => {
         const persisted = persistedState as Partial<AppStoreState> | undefined;
         const activeEnv = getPersistedActiveEnvironmentId();
+        const isCustomDatasetEnv =
+          activeEnv === 'portfolio-2026-12' || activeEnv.startsWith('task-attempt:');
+
         if (
           !persisted ||
           !Array.isArray(persisted.undepositedPayments) ||
@@ -1903,7 +1962,7 @@ export const useAppStore = create<AppStoreState>()(
           persisted.bankAccounts.length === 0 ||
           !Array.isArray(persisted.reportCatalog) ||
           persisted.reportCatalog.length === 0 ||
-          (activeEnv !== 'portfolio-2026-12' &&
+          (!isCustomDatasetEnv &&
             (!Array.isArray(persisted.cashFlowRecords) ||
               persisted.cashFlowRecords.length === 0)) ||
           persisted.bankAccounts.some(
@@ -1923,7 +1982,7 @@ export const useAppStore = create<AppStoreState>()(
           ? [...persisted.rentalOwners]
           : [...currentState.rentalOwners];
 
-        if (activeEnv !== 'portfolio-2026-12') {
+        if (!isCustomDatasetEnv) {
           for (const seedProp of currentState.properties) {
             if (!mergedProperties.some((p) => p.id === seedProp.id)) {
               mergedProperties.push(seedProp);

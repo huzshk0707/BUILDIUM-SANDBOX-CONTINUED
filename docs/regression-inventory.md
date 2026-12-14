@@ -119,6 +119,17 @@ To ensure future phases never repeat the `56f4e74` visual-drift regression or th
   - Hardened historical Accounts Receivable allocation (`src/utils/arAllocation.ts`) across all 7 required edge cases (future-charge blocking, backdated payment conflict rejection, explicit `[]` unapplied prepayments, multiple partially paid charges, non-cash credit isolation from cash/P&L/Undeposited Funds, strict invalid-cutoff rejection, and duplicate-payment guards).
   - Upgraded PDF & CSV report exports (`src/utils/reportExport.ts`, `ReportFilterCard.tsx`, and all financial report pages) with zero-truncation multi-line PDF wrapping, independent `parseFinancialReportPdfBytes` stream verification, frozen run-time filter/message snapshots, and accurate `Excel (.xls)` labeling.
   - Reconciled `docs/phase-07-visual-coverage-register.md` honestly (296 rows with accurate routes: 74 directly visually compared PNGs vs 222 functional/E2E-only rows) and published the individual 33-exercise Practice Mode matrix.
-  - Verified **141/141 unit tests** (34 suites, `0` fail, `0` skipped), **30/30 Playwright E2E tests** (11 specs, `0` fail, `0` skipped), `0` TypeScript errors, and `0` console/page errors. Phase 8A is cleanly paused pending delivery of `Pam-Phase-8-planning-kit.zip` / original `CC-318.pdf`.
+  - Verified **141/141 unit tests** (34 suites, `0` fail, `0` skipped), **30/30 Playwright E2E tests** (11 specs, `0` fail, `0` skipped), `0` TypeScript errors, and `0` console/page errors.
+
+---
+
+## 10. Phase 8A Pam's Accounting Task Mode & `EXP-01` Verification Status
+
+- **Phase 8A Implementation & Verification (`docs/phase-08a-architecture-and-verification.md`):**
+  - Imported and verified `Pam-Phase-8-planning-kit.zip` (`166,841` bytes, SHA-256 `037471a6...`) and original unmodified `CC-318.pdf` (`65,819` bytes, SHA-256 `b40ff4af...`) from pinned commit `e6ed25de0977277b45a716809f9910a95d35573f`.
+  - Delivered Pam's Accounting Task Mode (`/task-mode`, separate from Buildium staff `/tasks/*`), 96-assignment syllabus index (`1` executable `EXP-01`, `95` marked Planned for Phases 8B–8D), isolated `task-attempt:*` storage + IndexedDB namespaces, automatic report PDF capture, 14-check state + binary attachment + `parseFinancialReportPdfBytes` grading (`Passed independently` vs `Completed with help` vs `Retry needed`), and honest 12-skill Progress Dashboard + reviewable Draft Update for Pam.
+  - Caught and fixed 3 real runtime/regression defects during verification: (1) narrow portrait PDF date-cell wrapping in `exp01Grader.ts`, (2) Zustand `merge()` reload persistence for clean-scenario `task-attempt:*` states with empty `cashFlowRecords` in `useAppStore.ts`, and (3) bottom `PracticeModeBar` z-index overlap over `RecordBillModal`'s `Cancel` button at 1280px width (`z-[35]` outside active Practice lessons).
+  - Verified **146/146 unit tests** (34 suites, `0` fail, `0` skipped), **32/32 Playwright E2E tests** (12 specs, `0` fail, `0` skipped), 4 verified `1440×900` screenshots in `docs/screenshots/phase-08a/`, `0` TypeScript errors, and `0` console/page errors. Phase 8B remains strictly unstarted.
+
 
 

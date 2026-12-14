@@ -7,6 +7,7 @@ import { ComposeEmailButton } from './ComposeEmailButton';
 import { GlobalSearchOverlay } from './GlobalSearchOverlay';
 import { OwnerPortalShell } from './OwnerPortalShell';
 import { ResidentPortalShell } from './ResidentPortalShell';
+import { TaskModeContextBar } from '../task-mode/TaskModeContextBar';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -33,6 +34,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, hideFooter = false
 
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar />
+        <TaskModeContextBar />
 
         <main
           className={`relative flex-1 overflow-y-auto bg-white ${

@@ -1,10 +1,14 @@
 import React from 'react';
-import { BookOpen, Database, GraduationCap, Play, RotateCcw, X } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BookOpen, Briefcase, Database, GraduationCap, Play, RotateCcw, X } from 'lucide-react';
 import { getLessonById } from '../../data/practiceLessons';
 import { usePracticeStore } from '../../store/usePracticeStore';
 import { useAppStore } from '../../store/useAppStore';
+import { useTaskModeStore } from '../../store/useTaskModeStore';
 
 export const PracticeModeBar: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const mode = usePracticeStore((s) => s.mode);
   const activeLessonId = usePracticeStore((s) => s.activeLessonId);
   const currentStepIndex = usePracticeStore((s) => s.currentStepIndex);
@@ -19,35 +23,68 @@ export const PracticeModeBar: React.FC = () => {
   const resetCurrentEnvironment = useAppStore((s) => s.resetCurrentEnvironment);
   const clearEnvironmentError = useAppStore((s) => s.clearEnvironmentError);
 
+  const activeAttemptId = useTaskModeStore((s) => s.activeAttemptId);
+  const attempts = useTaskModeStore((s) => s.attempts);
+  const resumeAttempt = useTaskModeStore((s) => s.resumeAttempt);
+  const setDrawerOpen = useTaskModeStore((s) => s.setDrawerOpen);
+
   const activeLesson = getLessonById(activeLessonId);
   const isLessonComplete = Boolean(
     activeLesson && currentStepIndex >= activeLesson.steps.length
   );
 
-  const isPortfolio = activeEnvironmentId === 'portfolio-2026-12';
-  const isPractice = activeEnvironmentId === 'practice' && mode === 'practice';
-  const isLive = activeEnvironmentId === 'live';
+  const isTaskAttemptEnv = activeEnvironmentId.startsWith('task-attempt:');
+  const isTaskMode = isTaskAttemptEnv || location.pathname === '/task-mode';
+  const isPortfolio = activeEnvironmentId === 'portfolio-2026-12' && !isTaskMode;
+  const isPractice = activeEnvironmentId === 'practice' && mode === 'practice' && !isTaskMode;
+  const isLive = activeEnvironmentId === 'live' && !isTaskMode;
 
   const handleSelectLive = () => {
+    setDrawerOpen(false);
     setMode('live');
     switchEnvironment('live');
+    if (location.pathname === '/task-mode') {
+      navigate('/dashboard');
+    }
   };
 
   const handleSelectPractice = () => {
+    setDrawerOpen(false);
     setMode('practice');
     openCatalog();
+    if (location.pathname === '/task-mode') {
+      navigate('/dashboard');
+    }
+  };
+
+  const handleSelectTaskMode = () => {
+    if (mode === 'practice') {
+      exitLesson();
+      usePracticeStore.setState({ mode: 'live', catalogOpen: false, showMeActive: false });
+    }
+    const existingAttempt = attempts.find((a) => a.id === activeAttemptId);
+    if (existingAttempt && activeEnvironmentId !== existingAttempt.namespace) {
+      resumeAttempt(existingAttempt.id);
+    }
+    navigate('/task-mode');
   };
 
   const handleSelectPortfolio = () => {
+    setDrawerOpen(false);
     setMode('live');
     switchEnvironment('portfolio-2026-12');
+    if (location.pathname === '/task-mode') {
+      navigate('/dashboard');
+    }
   };
 
   return (
     <div
       data-testid="practice.mode-bar"
       data-active-environment={activeEnvironmentId}
-      className="fixed right-[254px] bottom-2.5 z-[70] flex items-center gap-1 rounded-full border border-[#244e6b] bg-[#14364d] p-1 text-[11.5px] text-white shadow-[0_6px_20px_rgba(14,35,51,0.32)]"
+      className={`fixed right-[254px] bottom-2.5 flex items-center gap-1 rounded-full border border-[#244e6b] bg-[#14364d] p-1 text-[11px] text-white shadow-[0_6px_20px_rgba(14,35,51,0.32)] ${
+        isPractice && activeLesson ? 'z-[70]' : 'z-[35]'
+      }`}
     >
       <div className="flex items-center rounded-full bg-[#0e2738] p-0.5">
         <button
@@ -55,7 +92,7 @@ export const PracticeModeBar: React.FC = () => {
           data-testid="practice.mode-bar.toggle-live"
           aria-pressed={isLive}
           onClick={handleSelectLive}
-          className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors ${
+          className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium whitespace-nowrap transition-colors ${
             isLive
               ? 'bg-white text-[#14364d] shadow-xs'
               : 'text-[#b7cbda] hover:text-white'
@@ -70,7 +107,7 @@ export const PracticeModeBar: React.FC = () => {
           data-testid="practice.mode-bar.toggle-practice"
           aria-pressed={isPractice}
           onClick={handleSelectPractice}
-          className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors ${
+          className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium whitespace-nowrap transition-colors ${
             isPractice
               ? 'bg-[#66b376] text-white shadow-xs'
               : 'text-[#b7cbda] hover:text-white'
@@ -82,11 +119,27 @@ export const PracticeModeBar: React.FC = () => {
 
         <button
           type="button"
+          data-testid="practice.mode-bar.toggle-task-mode"
+          aria-pressed={isTaskMode}
+          title="Pam's Accounting Task Mode — Isolated assignments & state-based grading"
+          onClick={handleSelectTaskMode}
+          className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium whitespace-nowrap transition-colors ${
+            isTaskMode
+              ? 'bg-[#d98a2b] text-white shadow-xs'
+              : 'text-[#b7cbda] hover:text-white'
+          }`}
+        >
+          <Briefcase className="h-3 w-3" />
+          <span>Task Mode</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="practice.mode-bar.toggle-portfolio"
           aria-pressed={isPortfolio}
           title="Buildium Portfolio Snapshot — December 2026 (52 tables, 3,810 rows)"
           onClick={handleSelectPortfolio}
-          className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors ${
+          className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium whitespace-nowrap transition-colors ${
             isPortfolio
               ? 'bg-[#2974a6] text-white shadow-xs'
               : 'text-[#b7cbda] hover:text-white'

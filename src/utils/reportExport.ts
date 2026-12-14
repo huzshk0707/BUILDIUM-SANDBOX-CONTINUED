@@ -652,10 +652,42 @@ export function triggerBlobDownload(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface ExportedReportPayload {
+  format: 'pdf-portrait' | 'pdf-landscape' | 'excel' | 'csv';
+  filename: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  spec: FinancialReportExportSpec;
+}
+
+type ReportExportListener = (payload: ExportedReportPayload) => void | Promise<void>;
+const reportExportListeners = new Set<ReportExportListener>();
+
+/**
+ * Registers a local listener notified whenever a report export is generated.
+ * Used by Task Mode to capture generated PDF deliverables into the active attempt namespace.
+ */
+export function registerReportExportListener(listener: ReportExportListener): () => void {
+  reportExportListeners.add(listener);
+  return () => {
+    reportExportListeners.delete(listener);
+  };
+}
+
+async function notifyReportExportListeners(payload: ExportedReportPayload): Promise<void> {
+  for (const listener of Array.from(reportExportListeners)) {
+    try {
+      await listener(payload);
+    } catch {
+      // Never block user report download if a listener fails
+    }
+  }
+}
+
 export async function exportFinancialReport(
   format: 'pdf-portrait' | 'pdf-landscape' | 'excel' | 'csv',
   spec: FinancialReportExportSpec
-): Promise<void> {
+): Promise<ExportedReportPayload> {
   const base = spec.fileBaseName.replace(/\.(pdf|csv|xlsx|xls)$/i, '');
   const generatedAt = spec.generatedAt ?? formatExportTimestamp();
   const fullSpec: FinancialReportExportSpec = {
@@ -666,8 +698,18 @@ export async function exportFinancialReport(
 
   if (format === 'csv') {
     const csv = buildFinancialReportCsv(fullSpec);
-    triggerBlobDownload(csv, 'text/csv;charset=utf-8;', `${base}.csv`);
-    return;
+    const filename = `${base}.csv`;
+    const mimeType = 'text/csv;charset=utf-8;';
+    triggerBlobDownload(csv, mimeType, filename);
+    const payload: ExportedReportPayload = {
+      format,
+      filename,
+      mimeType,
+      bytes: new TextEncoder().encode(csv),
+      spec: fullSpec,
+    };
+    await notifyReportExportListeners(payload);
+    return payload;
   }
 
   if (format === 'excel') {
@@ -679,12 +721,33 @@ export async function exportFinancialReport(
       fullSpec.filters,
       generatedAt
     );
-    triggerBlobDownload(html, 'application/vnd.ms-excel;charset=utf-8;', `${base}.xls`);
-    return;
+    const filename = `${base}.xls`;
+    const mimeType = 'application/vnd.ms-excel;charset=utf-8;';
+    triggerBlobDownload(html, mimeType, filename);
+    const payload: ExportedReportPayload = {
+      format,
+      filename,
+      mimeType,
+      bytes: new TextEncoder().encode(html),
+      spec: fullSpec,
+    };
+    await notifyReportExportListeners(payload);
+    return payload;
   }
 
   const pdfBytes = await buildFinancialReportPdfBytes(fullSpec);
-  triggerBlobDownload(pdfBytes, 'application/pdf', `${base}.pdf`);
+  const filename = `${base}.pdf`;
+  const mimeType = 'application/pdf';
+  triggerBlobDownload(pdfBytes, mimeType, filename);
+  const payload: ExportedReportPayload = {
+    format,
+    filename,
+    mimeType,
+    bytes: pdfBytes,
+    spec: fullSpec,
+  };
+  await notifyReportExportListeners(payload);
+  return payload;
 }
 
 export function downloadCsvReport(

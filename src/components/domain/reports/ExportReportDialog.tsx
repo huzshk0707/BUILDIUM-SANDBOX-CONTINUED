@@ -20,6 +20,8 @@ import {
   UnpaidBillsPdfPreview,
   type UnpaidBillsPdfPreviewProps,
 } from './UnpaidBillsPdfPreview';
+import { useAppStore } from '../../../store/useAppStore';
+import { useTaskModeStore } from '../../../store/useTaskModeStore';
 
 export interface ExportReportDialogProps {
   open: boolean;
@@ -45,6 +47,9 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
   const [scale, setScale] = useState<string>('Fit to width');
   const [showGridLines, setShowGridLines] = useState(false);
   const [zoomPercent, setZoomPercent] = useState(71);
+  const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
+  const lastCaptureNotice = useTaskModeStore((s) => s.lastCaptureNotice);
+  const captureNotice = activeEnvironmentId.startsWith('task-attempt:') ? lastCaptureNotice : null;
 
   if (!open) return null;
 
@@ -378,28 +383,38 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
         )}
 
         {/* Modal footer */}
-        <div className="flex items-center gap-3 border-t border-[#e2e7ec] bg-white px-6 py-3.5">
-          <button
-            type="button"
-            data-testid="reports.export-modal.action.export"
-            disabled={!hasResults}
-            onClick={handleExportAction}
-            className={`rounded-[3px] px-4 py-2 text-[13px] font-medium transition-colors ${
-              hasResults
-                ? 'bg-[#66b376] text-white hover:bg-[#56a366]'
-                : 'cursor-not-allowed border border-[#dce1e6] bg-[#f8f9fa] text-[#a0acb8]'
-            }`}
-          >
-            Export
-          </button>
-          <button
-            type="button"
-            data-testid="reports.export-modal.action.cancel"
-            onClick={onClose}
-            className="px-2 py-2 text-[13px] font-medium text-[#22292f] hover:underline"
-          >
-            Cancel
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e7ec] bg-white px-6 py-3.5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              data-testid="reports.export-modal.action.export"
+              disabled={!hasResults}
+              onClick={handleExportAction}
+              className={`rounded-[3px] px-4 py-2 text-[13px] font-medium transition-colors ${
+                hasResults
+                  ? 'bg-[#66b376] text-white hover:bg-[#56a366]'
+                  : 'cursor-not-allowed border border-[#dce1e6] bg-[#f8f9fa] text-[#a0acb8]'
+              }`}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              data-testid="reports.export-modal.action.cancel"
+              onClick={onClose}
+              className="px-2 py-2 text-[13px] font-medium text-[#22292f] hover:underline"
+            >
+              Cancel
+            </button>
+          </div>
+          {captureNotice && (
+            <span
+              data-testid="reports.export-modal.task-capture-notice"
+              className="rounded-[3px] border border-[#b9dfc2] bg-[#eef9f0] px-2.5 py-1 text-[11.5px] font-medium text-[#1f6b35]"
+            >
+              {captureNotice}
+            </span>
+          )}
         </div>
       </div>
     </div>

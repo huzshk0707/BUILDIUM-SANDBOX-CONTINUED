@@ -1,0 +1,59 @@
+Add Phase 8 to the Buildium Training Sandbox roadmap
+
+Act as the planner for Fiza’s existing Buildium training project. Plan a third mode called Task Mode, focused exclusively on Pam’s accounting requirements. Keep Live Mode and Practice Mode intact. Append Phase 8 after Phase 7, preserve the order, commitments and acceptance gates of Phases 1–7, and let the builder continue the current phase. Treat Phase 7 as the release gate for the existing two modes. Add a separate release gate for Phase 8. This request is for planning and builder handoff only. Do not start implementation or modify the active builder’s branch.
+
+1. Confirm the current baseline
+
+Read https://github.com/huzshk0707/BUILD-GIT-SANDBOX and https://github.com/huzshk0707/BUILDIUM-TUTORIAL. Check the latest main branch, active work, docs/implementation-roadmap.md, README, regression inventory, accounting tests and owner-document isolation notes. Record the actual commit and branch reviewed. The planning snapshot at sandbox main 0158206 documented Phase 3.1 complete, Phase 4 next and 19 guided lessons. Recheck this before scheduling. Do not assume unpublished work is missing or overwrite it.
+
+Use the tutorial’s Lessons 1, 3–8, samples and corresponding screenshots as evidence. Use the attached Pam-accounting-syllabus.pdf as the scope, phase-8-task-bank.csv as the proposed 96-case inventory and CC-318.pdf as the first fictional invoice. Fiza-task-tracker.xlsx is the manual planning and tracking companion. If an attachment is unavailable, record that dependency and proceed with the scope below. Do not claim to have reviewed unavailable material.
+
+2. Keep Pam’s syllabus fixed
+
+• Record and manage income, including charges, receipts, partial payments, correct allocation and deposits of existing receipts.
+• Record and manage expenses, including invoices, supporting documents, coding, dates, units, shared costs and duplicate prevention.
+• Manage accounts receivable and accounts payable, including outstanding balances, allocations, approvals, partial payments and historical balances.
+• Prepare each of Pam’s seven financial reports, using the right property, units, date or cutoff, basis, filters and deliverable.
+• Prepare and send owner packets, including statement-only, single-property, multiple-report and separate multi-owner deliveries, all simulated.
+
+Keep unrelated staff training, standalone bank reconciliation, owner contributions, draws, management fees and additional accounting modules out of this phase. Existing features and lessons remain available in their current modes. The proposed training inbox is distinct from the existing Buildium Tasks module planned for Phase 5.
+
+Map Pam’s labels to verified sandbox paths. Begin with the following candidates and document missing fields or screens before requiring them.
+1. Income Statement (Profit & Loss) → Income statement detailed
+2. Balance Sheet → Balance sheet
+3. Cash Flow Statement → Cash flow statement
+4. Rent Roll Report → Rent roll
+5. Accounts Receivable Aging Report → Delinquent tenants
+6. Accounts Payable Report → Unpaid bills by property
+7. Property Expense Report → Income statement by unit, expense accounts and Property Level
+Owner packets use Rental owner statement, Batched reports, preview, simulated sharing, staff Shared Reports and the correct owner portal. The statement is part of the packet workflow, outside the count of seven. Confirm the last three report mappings against Pam’s required outputs, especially AR population and buckets, AP as-of aging and expense-only detail. Label uncertain mappings as provisional. Identify the smallest example or screenshot needed to resolve each gap.
+
+3. Plan the learner experience
+
+Give Fiza an inbox with a realistic client message, due date, property context and safe fictional documents when appropriate. Keep the grading key and expected totals off the learner screen. Let her inspect the evidence, start a task, reopen the message while navigating, request clarification, save progress, resume after reload, submit records and files, and give Pam a short simulated reply. Do not preselect the answer, highlight the correct button or require one exact click sequence. Optional hints count as assisted work. Give specific feedback after submission, allow correction and offer a different variation for independent retry. If data conflict or approval is missing, asking the right question and leaving records untouched can be a successful outcome.
+
+Use 12 separately measured skills and eight cases per skill. Preserve all 96 stable CSV IDs. Income, expenses, AR management and AP management have 32 cases combined. Seven reports have 56 cases. Owner packets have eight, including the combined assignment OWN-08. Vary the decision, evidence and intended outcome across cases. Provide a coverage table per case with the starting data, required source files, allowed changes, forbidden side effects, deliverables, success checks, negative test and readiness. Flag missing evidence or features explicitly. Add fictional dates, unique IDs, counterparties, amounts and approvals to make every case executable. Do not depend on a live login, partial trial export or private data.
+
+4. Integrate with the existing application
+
+Inspect src/components/practice/PracticeModeBar.tsx, src/store/usePracticeStore.ts, src/store/useAppStore.ts, practice presets, report catalog, screen registry, existing accounting utilities, report/PDF generation, document storage and the Phase 3.1 tests. Account for future Phase 4–7 changes and name the exact integration points at the reviewed head. At 0158206 the attachment area in RecordBillModal.tsx displayed Browse without a working file handler. Verify that on the current branch. Distinguish bill-level attachment storage from the packet wizard’s PDF upload. Check that each required report export creates inspectable content.
+
+Reuse the existing work screens, calculation engines, IDs and document protections. Plan isolated per-attempt data and documents, versioned persistence, migration for existing browsers and clean resume/exit/reset. Switching modes, resetting a task, or aborting midway must not alter Live Mode records, Practice Mode progress, generated files or another attempt. Prevent saved answers and owner files leaking between attempts. Use fictional records, local simulated recipients and no external notifications or real payments.
+
+Grade actual saved state and deliverables against the initial state. Examples include matching vendor, property, unit, amount, dates and account, linked receipts and deposits, payment allocations, historical AP balances, report data, rendered PDF contents, correct recipients and portal readback. Validate the generated artifact, not just a filename or a click. For an explanation or clarification use structured evidence and choices or a documented instructor review. Do not grade prose by matching keywords. Wrong-property or wrong-owner disclosure, duplicates, unauthorized payments, and sending a review-only packet must block a pass even if the final balances look correct. Preserve an attempt history so retries do not erase earlier errors.
+
+5. Specify the first complete exercise
+
+Start with EXP-01. Pam asks Fiza to enter CC-318 for Cedar Court Unit 1, leave it unpaid and return the Cedar Court unpaid bills PDF as of November 30, 2026. Provide CC-318.pdf from Sample vendor for $185 in Repairs, dated November 18 and due November 25. Seed open CC-201 for $90 due October 20, no other Cedar bills and a distractor on another property. Start with no CC-318.
+
+Require one saved bill, matching PDF attached after reload, no payment, Cedar-only unpaid report containing $185 in 1–30 days and $90 in 31–60 days, total $275, and a simulated response to Pam. Fail wrong unit, duplicate, wrong or missing attachment, incorrect cutoff, omitted older bill, cross-property output, unintended payment or owner delivery. Include a mode-switch and retry test. Follow with a receipt and deposit case, each report family, then owner preview, approved delivery and two-owner isolation.
+
+6. Require a verifiable progress update
+
+Track task ID and version, independent or assisted result, attempt date, evidence, retries and next skill by learner. Separate unattempted, in progress, retry, completed with help and passed independently. Show unique counts out of eight per skill and 96 overall. Preserve the difference between application readiness and learner performance. Generate a reviewable draft update to Pam from real evidence only. Do not send it automatically.
+
+7. Return the Phase 8 planning package
+
+Return a paste-ready roadmap entry, named dependencies from Phases 3–7, a gap and evidence register, task data model with EXP-01 filled in, coverage matrix, and small ordered builder prompts for each proposed milestone. Include the first builder prompt in full. For each milestone state files or components, boundaries, acceptance criteria, regression tests and what to hand off. Plan current repository checks for Bun lint, unit tests, build, Playwright, reload, mode isolation, keyboard access, PDF inspection and two-owner negative tests. Specify how to check all 96 cases against positive and failing examples and verify representative end-to-end flows for every skill.
+
+For each PR require a checkpoint with base and head commits, included IDs, screenshot references, passing and failing tests, known gaps, next runnable test and resume instructions. Count a task complete only when the supplied records, workflow, evidence checks, feedback and restart all work. Report planned, blocked, implemented and tested counts separately. Finish by stating what can wait for Phase 8 and which dependencies should be noted now without disrupting current work.
