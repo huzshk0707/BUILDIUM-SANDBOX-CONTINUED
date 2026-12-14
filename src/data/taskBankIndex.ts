@@ -1,11 +1,14 @@
 import type { LearnerTaskBrief, PamSkillDefinition } from '../types/taskMode';
+import { ALL_EXECUTABLE_TASK_REGISTRATIONS } from '../taskMode/registerAllTasks';
+import { PHASE8B_TASK_HINTS } from './taskHints';
 
 /**
  * Learner-facing index of all 96 assignments from docs/phase-08/phase-8-task-bank.csv
  * across Pam's 12 required accounting skills (8 cases per skill).
  *
  * Strictly excludes private instructor acceptance criteria, expected balances, and grading keys.
- * Phase 8A boundary: only EXP-01 is executable; the remaining 95 assignments are planned.
+ * Phase 8B boundary: 32 executable assignments (INC-01..08, EXP-01..08, AR-01..08, AP-01..08);
+ * 64 report & owner-packet assignments remain planned for Phase 8C and Phase 8D.
  */
 export const PAM_SKILLS: PamSkillDefinition[] = [
   {
@@ -94,7 +97,7 @@ export const PAM_SKILLS: PamSkillDefinition[] = [
   }
 ];
 
-export const TASK_BANK_INDEX: LearnerTaskBrief[] = [
+const RAW_TASK_BANK_INDEX: LearnerTaskBrief[] = [
   {
     "id": "INC-01",
     "version": "0.1.0-planned",
@@ -1660,6 +1663,30 @@ export const TASK_BANK_INDEX: LearnerTaskBrief[] = [
   }
 ];
 
+const REG_BY_TASK_ID = new Map(
+  ALL_EXECUTABLE_TASK_REGISTRATIONS.map((reg) => [reg.taskId, reg])
+);
+
+export const TASK_BANK_INDEX: LearnerTaskBrief[] = RAW_TASK_BANK_INDEX.map((raw) => {
+  const reg = REG_BY_TASK_ID.get(raw.id);
+  if (!reg) {
+    return raw;
+  }
+  return {
+    ...raw,
+    version: reg.version,
+    readiness: 'executable' as const,
+    deliverableKind: reg.deliverableKind,
+    requiresPdfDeliverable: reg.requiresPdfDeliverable,
+    supportsPaymentProposal: Boolean(reg.supportsPaymentProposal),
+    supportsInstructorReview: Boolean(reg.supportsInstructorReview),
+    entryRoute: reg.entryRoute,
+    sourceArtifacts: raw.id === 'EXP-01' ? raw.sourceArtifacts : reg.sourceArtifacts,
+    structuredFields: reg.structuredFields,
+    hints: raw.hints.length > 0 ? raw.hints : (PHASE8B_TASK_HINTS[raw.id] ?? []),
+  };
+});
+
 export function getTaskBriefById(taskId: string | null | undefined): LearnerTaskBrief | undefined {
   if (!taskId) return undefined;
   return TASK_BANK_INDEX.find((task) => task.id === taskId);
@@ -1672,3 +1699,4 @@ export function getExecutableTasks(): LearnerTaskBrief[] {
 export function getPlannedTasks(): LearnerTaskBrief[] {
   return TASK_BANK_INDEX.filter((task) => task.readiness === 'planned');
 }
+

@@ -131,9 +131,8 @@ The grader evaluates the actual isolated store state, durable IndexedDB attachme
 
 ---
 
-## 7. Remaining Phase 8B–8D Requirements (Not Yet Implemented)
+## 7. Phase 8A.1 & Phase 8B Continuation Status (and Phase 8C–8D Boundary)
 
-Per strict Phase 8A scope control, **only `EXP-01` is executable**. The remaining **95 assignments** remain cleanly indexed as Planned:
-- **Phase 8B (31 operational assignments):** Remaining 7 `EXP` tasks (`EXP-02`–`EXP-08`), 8 `INC` tasks (`INC-01`–`INC-08`), 8 `AR` tasks (`AR-01`–`AR-08`), and 8 `AP` tasks (`AP-01`–`AP-08`), including their original source invoice/receipt/check/remittance PDFs, isolated scenario seeds, state-based graders, and explain/clarify structured rubric workflows.
-- **Phase 8C (56 reporting assignments):** 8 each across `PL`, `BS`, `CF`, `RR`, `ARA`, `APR`, and `PEX`, including report-comparison and multi-period PDF verification graders.
-- **Phase 8D (8 owner packet assignments):** `OWN-01`–`OWN-08`, including batched packet PDF composition verification, two-owner portal isolation checks, and approval-gate / review-only enforcement.
+- **Phase 8A.1 & Phase 8B (Completed):** Hardened Task Mode assessment integrity (`docs/phase-08a-1-assessment-integrity.md`) and expanded executable coverage from `EXP-01` to all **32 transaction assignments** (`INC-01`–`INC-08`, `EXP-01`–`EXP-08`, `AR-01`–`AR-08`, `AP-01`–`AP-08`), backed by 27 SHA-256-verified source PDFs (1 untouched original `CC-318.pdf` + 26 deterministically generated fictional training PDFs), canonical state-delta + structured findings graders, review-only payment proposal capture (`AP-04`), and `instructor_review_required` routing (`docs/phase-08b-implementation.md`, `docs/phase-08b-task-coverage-register.csv`).
+- **Phase 8C (56 reporting assignments — Planned, Not Started):** 8 each across `PL`, `BS`, `CF`, `RR`, `ARA`, `APR`, and `PEX`, including report-comparison and multi-period PDF verification graders.
+- **Phase 8D (8 owner packet assignments — Planned, Not Started):** `OWN-01`–`OWN-08`, including batched packet PDF composition verification, two-owner portal isolation checks, and approval-gate / review-only enforcement.

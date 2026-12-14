@@ -28,6 +28,12 @@ function formatAttemptBadge(status: string, hintsUsed: number) {
       className: 'bg-[#e8f2fa] text-[#1b5784] border-[#b5d4ea]',
     };
   }
+  if (status === 'instructor_review_required') {
+    return {
+      label: 'Instructor review required',
+      className: 'bg-[#eef0fc] text-[#3a368a] border-[#c4c2ea]',
+    };
+  }
   if (status === 'retry') {
     return {
       label: 'Retry needed',
@@ -113,6 +119,15 @@ export const TaskModeContextBar: React.FC = () => {
               {attempt.generatedArtifacts.length === 1 ? '' : 's'} captured
             </span>
           )}
+
+          {attempt.paymentProposal && (
+            <span
+              data-testid="task-mode.context-bar.proposal-saved"
+              className="rounded-[3px] border border-[#b5d4ea] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1b5784]"
+            >
+              Proposal saved (${attempt.paymentProposal.totalAmount.toFixed(2)})
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -145,6 +160,17 @@ export const TaskModeContextBar: React.FC = () => {
             <ClipboardCheck className="h-3.5 w-3.5" />
             <span>Submit work</span>
           </button>
+
+          {brief?.entryRoute && location.pathname !== brief.entryRoute && (
+            <button
+              type="button"
+              data-testid="task-mode.context-bar.open-route"
+              onClick={() => navigate(brief.entryRoute!)}
+              className="inline-flex h-[28px] items-center gap-1.5 rounded-[3px] border border-[#b8cfdf] bg-white px-2.5 text-[12px] font-medium text-[#16364d] hover:bg-[#f6fafc]"
+            >
+              <span>Task screen</span>
+            </button>
+          )}
 
           {!isOnInbox && (
             <button

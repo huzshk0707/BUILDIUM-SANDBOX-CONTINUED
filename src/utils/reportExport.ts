@@ -652,16 +652,41 @@ export function triggerBlobDownload(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface ExportStartContext {
+  environmentId: string;
+  environmentSwitchToken: number;
+  activeAttemptId: string | null;
+}
+
 export interface ExportedReportPayload {
   format: 'pdf-portrait' | 'pdf-landscape' | 'excel' | 'csv';
   filename: string;
   mimeType: string;
   bytes: Uint8Array;
   spec: FinancialReportExportSpec;
+  startContext?: ExportStartContext;
 }
 
 type ReportExportListener = (payload: ExportedReportPayload) => void | Promise<void>;
+type ExportStartContextProvider = () => ExportStartContext;
+
 const reportExportListeners = new Set<ReportExportListener>();
+let exportStartContextProvider: ExportStartContextProvider | null = null;
+
+/**
+ * Registers a synchronous context provider called at the exact start of exportFinancialReport,
+ * prior to async PDF generation, so listeners can reject stale captures across environment switches.
+ */
+export function registerReportExportContextProvider(
+  provider: ExportStartContextProvider
+): () => void {
+  exportStartContextProvider = provider;
+  return () => {
+    if (exportStartContextProvider === provider) {
+      exportStartContextProvider = null;
+    }
+  };
+}
 
 /**
  * Registers a local listener notified whenever a report export is generated.
@@ -688,11 +713,13 @@ export async function exportFinancialReport(
   format: 'pdf-portrait' | 'pdf-landscape' | 'excel' | 'csv',
   spec: FinancialReportExportSpec
 ): Promise<ExportedReportPayload> {
+  const startContext = exportStartContextProvider ? exportStartContextProvider() : undefined;
   const base = spec.fileBaseName.replace(/\.(pdf|csv|xlsx|xls)$/i, '');
   const generatedAt = spec.generatedAt ?? formatExportTimestamp();
   const fullSpec: FinancialReportExportSpec = {
     ...spec,
     generatedAt,
+    filters: spec.filters.map((f) => ({ ...f })),
     orientation: format === 'pdf-portrait' ? 'portrait' : 'landscape',
   };
 
@@ -707,6 +734,7 @@ export async function exportFinancialReport(
       mimeType,
       bytes: new TextEncoder().encode(csv),
       spec: fullSpec,
+      startContext,
     };
     await notifyReportExportListeners(payload);
     return payload;
@@ -730,6 +758,7 @@ export async function exportFinancialReport(
       mimeType,
       bytes: new TextEncoder().encode(html),
       spec: fullSpec,
+      startContext,
     };
     await notifyReportExportListeners(payload);
     return payload;
@@ -745,6 +774,7 @@ export async function exportFinancialReport(
     mimeType,
     bytes: pdfBytes,
     spec: fullSpec,
+    startContext,
   };
   await notifyReportExportListeners(payload);
   return payload;

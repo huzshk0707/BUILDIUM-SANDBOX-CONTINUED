@@ -18,7 +18,7 @@ test.describe('Phase 8A — Pam Accounting Task Mode & EXP-01 Vertical Slice', (
     await page.waitForURL('**/task-mode');
     await expect(page.getByTestId('task-mode.hub-page')).toBeVisible();
     await expect(page.getByTestId('task-mode.hub.readiness-count')).toContainText(
-      '1 executable · 95 planned (96 total)'
+      '32 executable · 64 planned (96 total)'
     );
 
     // Confirm learner inbox shows EXP-01 client brief without leaking private grading totals
@@ -30,8 +30,8 @@ test.describe('Phase 8A — Pam Accounting Task Mode & EXP-01 Vertical Slice', (
     await expect(exp01Card).not.toContainText('$275');
     await expect(exp01Card).not.toContainText('31–60');
 
-    // Confirm EXP-02 is indexed as Planned and unavailable
-    await expect(page.getByTestId('task-mode.planned-row.EXP-02')).toContainText('Planned (Phase 8B)');
+    // Confirm PL-01 is indexed as Planned and unavailable
+    await expect(page.getByTestId('task-mode.planned-row.PL-01')).toContainText('Planned (Phase 8C)');
 
     // Verify Progress Dashboard starts at 0 attempted (no fabricated results)
     await page.getByTestId('task-mode.hub.tab.progress').click();

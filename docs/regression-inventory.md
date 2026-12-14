@@ -129,7 +129,18 @@ To ensure future phases never repeat the `56f4e74` visual-drift regression or th
   - Imported and verified `Pam-Phase-8-planning-kit.zip` (`166,841` bytes, SHA-256 `037471a6...`) and original unmodified `CC-318.pdf` (`65,819` bytes, SHA-256 `b40ff4af...`) from pinned commit `e6ed25de0977277b45a716809f9910a95d35573f`.
   - Delivered Pam's Accounting Task Mode (`/task-mode`, separate from Buildium staff `/tasks/*`), 96-assignment syllabus index (`1` executable `EXP-01`, `95` marked Planned for Phases 8B–8D), isolated `task-attempt:*` storage + IndexedDB namespaces, automatic report PDF capture, 14-check state + binary attachment + `parseFinancialReportPdfBytes` grading (`Passed independently` vs `Completed with help` vs `Retry needed`), and honest 12-skill Progress Dashboard + reviewable Draft Update for Pam.
   - Caught and fixed 3 real runtime/regression defects during verification: (1) narrow portrait PDF date-cell wrapping in `exp01Grader.ts`, (2) Zustand `merge()` reload persistence for clean-scenario `task-attempt:*` states with empty `cashFlowRecords` in `useAppStore.ts`, and (3) bottom `PracticeModeBar` z-index overlap over `RecordBillModal`'s `Cancel` button at 1280px width (`z-[35]` outside active Practice lessons).
-  - Verified **146/146 unit tests** (34 suites, `0` fail, `0` skipped), **32/32 Playwright E2E tests** (12 specs, `0` fail, `0` skipped), 4 verified `1440×900` screenshots in `docs/screenshots/phase-08a/`, `0` TypeScript errors, and `0` console/page errors. Phase 8B remains strictly unstarted.
+  - Verified **146/146 unit tests** (34 suites, `0` fail, `0` skipped), **32/32 Playwright E2E tests** (12 specs, `0` fail, `0` skipped), 4 verified `1440×900` screenshots in `docs/screenshots/phase-08a/`, `0` TypeScript errors, and `0` console/page errors.
+
+---
+
+## 11. Phase 8A.1 Assessment Integrity & Phase 8B Transaction Assignments Verification Status
+
+- **Phase 8A.1 & Phase 8B Implementation & Verification (`docs/phase-08a-1-assessment-integrity.md`, `docs/phase-08b-implementation.md`, `docs/phase-08b-acceptance-tests.md`):**
+  - Completed Phase 8A.1 assessment integrity gate (canonical ID-keyed state-delta comparison in `src/taskMode/engine/stateDelta.ts`, real `useAppStore` action-evidence subscription in `useTaskModeStore.ts`, removal of all prose keyword/length grading, `instructor_review_required` routing without auto-approval, prior-assistance disclosure & first-try vs retry tracking, duplicate-submit guard, and cross-attempt provenance).
+  - Delivered all **31 additional transaction assignments** across `INC-01..08`, `EXP-02..08`, `AR-01..08`, and `AP-01..08` (**32 executable · 64 planned · 96 total**), backed by **27 verified source PDFs** (untouched original `CC-318.pdf` [`65,819` bytes, SHA-256 `b40ff4af...`] + 26 deterministically generated fictional training PDFs), equal-value receipt ID disambiguation in `RecordDepositModal.tsx`, zero-payment `Save proposal for approval` evidence capture in `PayBillsByCheckPage.tsx`, and dynamic structured findings / status filter UI in `TaskModeDrawer.tsx` & `TaskModeHubPage.tsx`.
+  - Caught and fixed 3 real runtime/visual defects during verification: (1) nullable `depositAmount` check on real UI check outflows in `apTasks.ts`, (2) reload hydration normalization false positives on untouched bills in `stateDelta.ts` (`migrateVendorBill` applied symmetrically to initial and current bills), and (3) `1st-try: X · Retry: Y` spacing on the Progress Dashboard `Passed Solo` card.
+  - Verified **162/162 unit tests** (34 suites, `0` fail, `0` skipped), **37/37 Playwright E2E tests** (13 specs, `0` fail, `0` skipped), 5 verified `1440×900` screenshots in `docs/screenshots/phase-08b/`, `0` TypeScript errors, and `0` console/page errors. Phase 8C and Phase 8D remain strictly unstarted.
+
 
 
 

@@ -52,6 +52,7 @@ export const BillsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
   const properties = useAppStore((s) => s.properties);
   const units = useAppStore((s) => s.units);
   const vendors = useAppStore((s) => s.vendors);
@@ -63,7 +64,11 @@ export const BillsPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<BillsTabKey>('unpaid');
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(() =>
-    properties.some((p) => p.id === 'prop-sample') ? 'prop-sample' : 'all'
+    activeEnvironmentId.startsWith('task-attempt:')
+      ? 'all'
+      : properties.some((p) => p.id === 'prop-sample')
+        ? 'prop-sample'
+        : 'all'
   );
   const [selectedUnitIds, setSelectedUnitIds] = useState<string[]>(() =>
     units.map((u) => u.id)

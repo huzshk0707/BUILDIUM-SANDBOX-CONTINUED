@@ -32,19 +32,21 @@ export const RecordDepositModal: React.FC<RecordDepositModalProps> = ({
   const addBankDeposit = useAppStore((s) => s.addBankDeposit);
   const setBankToastMessage = useAppStore((s) => s.setBankToastMessage);
 
+  const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
   const practiceMode = usePracticeStore((s) => s.mode);
   const activeLessonId = usePracticeStore((s) => s.activeLessonId);
   const isLesson6Active =
     practiceMode === 'practice' && activeLessonId === 'accounting-record-deposit';
+  const isTaskMode = activeEnvironmentId.startsWith('task-attempt:');
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     defaultAccountId || 'acct-trust'
   );
   const [date, setDate] = useState<string>(DEFAULT_DEPOSIT_DATE);
-  const [memo, setMemo] = useState<string>(DEFAULT_DEPOSIT_MEMO);
+  const [memo, setMemo] = useState<string>(isTaskMode ? '' : DEFAULT_DEPOSIT_MEMO);
   const [printSlips, setPrintSlips] = useState<boolean>(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    isLesson6Active ? [] : undepositedPayments.filter((payment) => {
+    isLesson6Active || isTaskMode ? [] : undepositedPayments.filter((payment) => {
       const lease = leases.find((row) => row.id === payment.leaseId);
       return properties.find((row) => row.id === lease?.propertyId)?.defaultBankAccountId === selectedAccountId;
     }).map((payment) => payment.id)
@@ -349,7 +351,7 @@ export const RecordDepositModal: React.FC<RecordDepositModalProps> = ({
                             <input
                               type="checkbox"
                               data-testid={`accounting.deposit-modal.checkbox.row.${row.payment.id}`}
-                              aria-label={`Select payment ${row.payment.date} ${formatCurrency(row.payment.amount)}`}
+                              aria-label={`Select payment ${row.payment.date} ${formatCurrency(row.payment.amount)}${row.checkNumber ? ` Check #${row.checkNumber}` : ''} (${row.payment.id})`}
                               checked={checked}
                               onChange={(e) => togglePayment(row.payment.id, e.target.checked)}
                               className="h-4 w-4 cursor-pointer accent-[#66b376]"
@@ -368,7 +370,10 @@ export const RecordDepositModal: React.FC<RecordDepositModalProps> = ({
                             {row.payment.memo}
                           </td>
                           <td className="border-r border-[#eff2f5] px-4 py-3 text-[#22292f]">
-                            {row.checkNumber}
+                            <div className="font-medium">{row.checkNumber || '—'}</div>
+                            <div className="font-mono text-[10.5px] text-[#6d7a87]">
+                              {row.payment.id}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right text-[#22292f]">
                             {formatCurrency(row.payment.amount)}

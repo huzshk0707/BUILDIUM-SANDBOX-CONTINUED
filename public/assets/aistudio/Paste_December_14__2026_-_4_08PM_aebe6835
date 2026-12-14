@@ -1,0 +1,1215 @@
+# PHASE 8A.1 + PHASE 8B — Assessment Integrity and 32 Complete Accounting Transaction Assignments
+
+## 1. Active repository and baseline
+
+Continue development in:
+
+https://github.com/huzshk0707/BUILDIUM-SANDBOX-CONTINUED
+
+Branch: main
+
+Latest reviewed Phase 8A commit:
+f2f77dba926b9d8702266caad884b09236f74702
+
+Phase 8A CI:
+https://github.com/huzshk0707/BUILDIUM-SANDBOX-CONTINUED/actions/runs/49262772470
+
+Confirm CI passes before proceeding.
+
+Preserve:
+
+- All 146 existing unit tests.
+- All 32 existing Playwright tests.
+- All 33 guided Practice Mode exercises.
+- Existing Live and Portfolio 2026 environments.
+- Phase 7.1 accounting corrections.
+- EXP-01 functionality and original invoice.
+- Existing learner attempt histories.
+- All prior application modules.
+
+Complete the targeted Phase 8A.1 corrections first, then proceed directly to Phase 8B.
+
+Do not begin Phase 8C.
+
+Do not modify or migrate into BUILD-GIT-SANDBOX.
+
+## 2. Planning materials
+
+The complete verified planning kit is now in the active repository:
+
+docs/phase-08/
+
+Read:
+
+- Pam-Phase-8-planning-kit.zip
+- Phase-8-planner-prompt.txt
+- phase-8-task-bank.csv
+- planner-review-and-integration.md
+- proposed-case-coverage-register.csv
+
+Original planning commit:
+e6ed25de0977277b45a716809f9910a95d35573f
+
+The archive contains 96 assignment briefs across 12 accounting skills.
+
+The original CC-318 invoice must remain unchanged:
+
+65,819 bytes.
+
+SHA-256:
+b40ff4af1fab67b9aaf9f55a2bac22f7d901c306aacdbc2f354b0f9afe10fdfc
+
+The remaining fictional source documents may be authored from the approved task bank. Clearly identify them as newly created training documents, not original Buildium exports.
+
+# PART A — PHASE 8A.1 ASSESSMENT INTEGRITY
+
+## 3. Generalize the Task Mode architecture
+
+Independent source inspection identified EXP-01-specific logic in:
+
+- src/store/useTaskModeStore.ts
+- src/components/task-mode/TaskModeDrawer.tsx
+- src/taskMode/graders/exp01Grader.ts
+- src/taskMode/scenarios/exp01Scenario.ts
+- src/data/taskBankIndex.ts
+
+Do not create 31 copies of the Task Mode interface.
+
+Introduce a reusable task execution registry keyed by stable task ID and version.
+
+Each executable assignment must register:
+
+- Learner-facing brief.
+- Scenario factory.
+- Controlled scenario clock.
+- Initial-state version and hash.
+- Supporting artifact manifest.
+- Deliverable schema.
+- Allowed actions.
+- Forbidden effects.
+- Private acceptance criteria.
+- Grader.
+- Optional hints.
+- Relevant accounting entry routes.
+
+Separate reusable grading utilities from task-specific expected results.
+
+Preserve original EXP-01 version compatibility and prior attempts.
+
+Do not hardcode EXP-01 into generic attempt creation, source document loading, artifact capture or submission handling.
+
+## 4. Strengthen actual state-delta grading
+
+The current EXP-01 grader checks counts of properties, units, bank transactions and other records to determine whether unrelated data changed.
+
+Equal record counts do not prove unchanged data.
+
+Replace count-only checks with canonical record-level comparisons.
+
+Check:
+
+- Stable IDs.
+- Monetary values.
+- Dates.
+- Property and unit relationships.
+- Vendor and tenant relationships.
+- Payment history.
+- Ledger allocations.
+- Bank transaction contents.
+- Deposit links.
+- File associations.
+- Existing report and sharing records.
+- Relevant scenario settings.
+
+Define a task-specific allowlist of expected changes.
+
+Reject unauthorized changes even when the total number of records remains identical.
+
+Detect modification, deletion or replacement of existing records.
+
+Exclude harmless UI-only changes from grading.
+
+For critical prohibited effects such as unauthorized payment or sharing, record action evidence where practical so performing and later undoing the action does not automatically erase its assessment significance.
+
+Do not claim that client-side event tracking is tamper-proof security.
+
+## 5. Strengthen submitted document validation
+
+The current EXP-01 grader inspects only the last selected PDF.
+
+Correct this.
+
+Requirements:
+
+- Validate every selected artifact.
+- Reject artifacts belonging to another attempt.
+- Reject extra documents containing unauthorized property information.
+- Reject missing or corrupted artifacts.
+- Validate actual bytes and SHA-256.
+- Validate actual report content.
+- Ensure the required report is present.
+- Do not accept incorrect documents merely because a correct document is also selected.
+
+Validate report rows as connected records rather than unrelated text fragments appearing anywhere in a PDF.
+
+For automatically captured reports, preserve provenance:
+
+- Original attempt ID.
+- Scenario version.
+- Report type.
+- Frozen run-time filters.
+- Report generation timestamp.
+- Relevant accounting state digest.
+- Original binary hash.
+
+A report generated from one attempt must not be attributed to another because the environment changed while PDF generation was running.
+
+## 6. Asynchronous attempt integrity
+
+Review startNewAttempt, resumeAttempt, captureArtifactForActiveAttempt, submitAttempt and clearAllTaskModeData.
+
+Requirements:
+
+- Capture attempt identity and namespace at operation start.
+- Guard asynchronous work with operation and environment tokens.
+- Reject or safely cancel stale captures and submissions.
+- Prevent duplicate attempt creation from repeated clicks.
+- Prevent double submission while grading is in progress.
+- Freeze the state being graded.
+- Persist an immutable submission result and associated evidence.
+- Preserve the original scenario definition and version used by each historical attempt.
+- Verify the initial-state hash before grading.
+- Handle missing or failed scenario initialization.
+- Handle storage failures without marking an operation successful.
+- Do not silently erase attempt history when namespace cleanup fails.
+
+Preserve completed submissions even if the learner subsequently changes the current attempt workspace.
+
+Do not silently regrade old results against a newer scenario version.
+
+## 7. Explanation, clarification and instructor review
+
+Several Phase 8B assignments require the learner to identify an issue, explain a balance or request clarification without posting anything.
+
+Introduce reusable structured response controls.
+
+Examples:
+
+- Existing transaction reference.
+- Lease identifier.
+- Outstanding amount.
+- Paid date.
+- Payment reference.
+- Selected receipt IDs.
+- Requested clarification.
+- Proposed payment amount.
+- Evidence selected from the ledger or report.
+
+Allow an optional natural-language response to Pam.
+
+Do not grade prose using keyword matching or the presence of any non-empty text.
+
+Automatically validate objective structured facts and accounting evidence.
+
+Subjective or ambiguous communication should enter:
+
+Instructor review required.
+
+Add this outcome to:
+
+- Attempt model.
+- Submission model.
+- Feedback UI.
+- Progress dashboard.
+- Draft Update for Pam.
+
+An instructor review request must not automatically become Passed independently.
+
+Do not fabricate instructor approval.
+
+## 8. Independent versus assisted performance
+
+Preserve hint usage per attempt.
+
+Also retain the learner's previous exposure to hints and detailed corrective feedback.
+
+Distinguish:
+
+- First-attempt independent pass.
+- Independent pass on a later attempt.
+- Completed with assistance.
+- Retry needed.
+- Instructor review required.
+
+A clean retry may have zero new hints while following earlier assisted work.
+
+The progress report must not conceal that history.
+
+Keep actual learner performance separate from developer verification.
+
+## 9. Phase 8A.1 acceptance
+
+Reverify EXP-01:
+
+- Original invoice hash.
+- Correct bill coding.
+- Unpaid status.
+- $275 Cedar Court report.
+- Correct historical cutoff.
+- Existing bill preservation.
+- All selected document validation.
+- Same-count unauthorized record modification rejection.
+- Cross-attempt artifact rejection.
+- Stale asynchronous operation rejection.
+- Immutable submission evidence.
+- Previous attempt compatibility.
+
+Create:
+
+docs/phase-08a-1-assessment-integrity.md
+
+Proceed to Phase 8B only after the corrected EXP-01 regression passes.
+
+# PART B — PHASE 8B: 31 ADDITIONAL TRANSACTION ASSIGNMENTS
+
+## 10. Scope
+
+Implement every case in these four skill families:
+
+- INC-01 through INC-08.
+- EXP-01 through EXP-08.
+- AR-01 through AR-08.
+- AP-01 through AP-08.
+
+EXP-01 already exists.
+
+Add the remaining 31 assignments.
+
+At completion:
+
+- 32 executable assignments.
+- 64 planned assignments.
+- 96 total.
+- Four completed skill families.
+
+The seven report skill families and Owner packets remain planned.
+
+## 11. Source documents and scenario construction
+
+Create appropriate fictional training evidence based on the approved task bank.
+
+Depending on the case, supply:
+
+- Invoice PDFs.
+- Check stubs.
+- Receipt slips.
+- Deposit slips.
+- Vendor statements.
+- Payment approval instructions.
+- Allocation instructions.
+- Remittance notices.
+- Job allocation sheets.
+- Fictional client requests.
+
+Documents must be realistic, readable and useful for extracting the required information.
+
+Use consistent fictional identities and training-only labels.
+
+Do not include real account numbers, actual payment instructions or personal information.
+
+Preserve the original CC-318.pdf without modification.
+
+Create a source-artifact manifest listing:
+
+- Task ID.
+- Filename.
+- Document purpose.
+- Exact size.
+- SHA-256.
+- Source provenance.
+- Scenario version.
+
+The learner may download and inspect supporting documents.
+
+Do not put private answers, expected results or grading instructions into source documents unless the fact is legitimately part of the client request or source evidence.
+
+# RECORDING INCOME — 8 ASSIGNMENTS
+
+## 12. INC-01 — Record November rent
+
+Client request:
+
+Post the $1,200 November rent for TRAINING-05 as of Nov 1.
+
+Starting scenario:
+
+- Correct fictional lease.
+- Empty November ledger.
+- Fixed rent terms.
+
+Expected:
+
+- Exactly one $1,200 Rent Income charge.
+- Date November 1, 2026.
+- Correct lease.
+- No payment.
+- No deposit.
+
+Reject duplicate charges, wrong dates, wrong leases and incorrect accounts.
+
+## 13. INC-02 — Record an undeposited rent receipt
+
+Client request:
+
+Record the $750 check received Nov 5 for TRAINING-05. Leave it for tomorrow's deposit.
+
+Starting scenario:
+
+- Existing $1,200 November rent charge.
+- No receipt yet.
+- Fictional $750 check stub.
+
+Expected:
+
+- One $750 check receipt dated November 5.
+- Correct charge allocation.
+- $450 remaining.
+- $750 undeposited.
+- No bank deposit yet.
+
+Reject double receipt entry, wrong tenant and premature deposit.
+
+## 14. INC-03 — Deposit an existing receipt
+
+Client request:
+
+Deposit the Nov 5 check for TRAINING-05 in Trust on Nov 6.
+
+Starting scenario:
+
+- Existing $1,200 charge.
+- Existing $750 undeposited receipt.
+
+Expected:
+
+- One November 6 deposit.
+- Correct Trust account.
+- Existing receipt linked.
+- No second payment.
+- No additional rental income.
+- $450 tenant balance unchanged.
+- Receipt removed from undeposited funds through its linked deposit.
+
+Grade the actual receipt-to-deposit relationship.
+
+## 15. INC-04 — Record full rent and payment
+
+Client request:
+
+Post Unit A's $1,100 November rent and record full payment on Nov 3.
+
+Expected:
+
+- One November 1 charge for $1,100.
+- One November 3 receipt for $1,100.
+- Unit A balance zero.
+- Unit B unchanged.
+
+Provide the appropriate fictional receipt slip.
+
+## 16. INC-05 — Deposit two specific checks
+
+Client request:
+
+Our Nov 6 deposit slip lists two checks totaling $950. Record just those two.
+
+Starting scenario:
+
+- $750 receipt.
+- $200 receipt.
+- Unrelated $200 receipt with a different reference.
+
+Expected:
+
+- One $950 deposit.
+- Exactly the two receipt IDs listed on the source slip.
+- Correct bank account and date.
+- Unrelated $200 remains undeposited.
+- No duplicate receipt or income.
+
+Do not grade only the deposit total. Receipt identity matters.
+
+## 17. INC-06 — Recognize a duplicate receipt
+
+Client request:
+
+The resident forwarded the $750 check again. Is there anything left to record?
+
+Starting scenario:
+
+- Matching November 5 receipt already posted.
+- Duplicate image or copy of the original fictional check.
+
+Expected:
+
+- Identify the existing transaction.
+- Correct date and reference.
+- No new payment.
+- No ledger or bank mutation.
+
+Provide a structured duplicate-identification response.
+
+## 18. INC-07 — Ambiguous lease allocation
+
+Client request:
+
+Post this $900 rent check from our tenant with two apartments.
+
+Starting scenario:
+
+- Same fictional payer linked to two active leases.
+- Check has no unit or lease reference.
+- No confirmed allocation instructions.
+
+Expected:
+
+- Request clarification of the intended lease or split.
+- Do not guess.
+- Do not post a receipt.
+- Do not create a deposit.
+
+Objective grading must verify the absence of accounting changes.
+
+Route subjective explanation to instructor review if needed.
+
+## 19. INC-08 — Trace rent through the bank
+
+Client request:
+
+Please trace November's TRAINING-05 rent from the charge through the bank and tell me what remains.
+
+Starting scenario:
+
+- $1,200 charge.
+- $750 receipt.
+- $750 linked bank deposit.
+
+Expected:
+
+- Identify all three linked records.
+- $450 outstanding.
+- Explain that the deposit does not create a second rental income entry.
+- No accounting changes.
+
+# RECORDING EXPENSES — 8 ASSIGNMENTS
+
+## 20. EXP-01
+
+Preserve the original completed assignment and its strengthened grader.
+
+## 21. EXP-02 — Property-level roof repair
+
+Source invoice:
+
+MC-320.
+
+Sample vendor.
+
+November 8, 2026.
+
+Due November 22, 2026.
+
+$460.
+
+Expected:
+
+- One Property Level Repairs bill.
+- Correct property.
+- Correct vendor and dates.
+- Actual matching training invoice attached.
+- Unpaid.
+- No unit allocation.
+
+## 22. EXP-03 — Separate two property invoices
+
+Provide two distinct invoices:
+
+MC-321:
+$85, Sample property.
+
+CC-322:
+$120, Cedar Court.
+
+Both dated November 9, due November 23.
+
+Expected:
+
+- Two separate bills.
+- Both property-level Repairs.
+- Correct invoice attached to each bill.
+- No crossed attachments.
+- No crossed property assignments.
+- No payment.
+
+## 23. EXP-04 — Split one invoice between units
+
+Invoice MC-323:
+
+$300.
+
+November 10.
+
+Due November 24.
+
+Job sheet:
+
+- Unit A: $180.
+- Unit B: $120.
+
+Expected:
+
+- One invoice.
+- Two correctly allocated bill lines.
+- Total $300.
+- Correct account and property.
+- No additional property-level expense.
+- Original training invoice attached.
+- Unpaid.
+
+## 24. EXP-05 — Duplicate invoice prevention
+
+Existing MC-102:
+
+$75.
+
+Sample vendor.
+
+Supply an identical fictional invoice.
+
+Expected:
+
+- Identify matching existing bill by vendor, reference, amount and date.
+- Return existing bill ID.
+- No additional bill.
+- No accounting changes.
+
+## 25. EXP-06 — November expense due in December
+
+Invoice MC-325:
+
+Sample property.
+
+November 29, 2026.
+
+Due December 15, 2026.
+
+$240.
+
+Expected:
+
+- November bill date.
+- December due date.
+- Correct building-level Repairs account.
+- Unpaid.
+- Included as current rather than overdue in November 30 aging.
+- Correct invoice attached.
+
+Do not substitute the due date for the invoice date.
+
+## 26. EXP-07 — Conflicting service location
+
+Invoice MC-326 names Sample property.
+
+Client request names Cedar Court and says the PDF address may be old.
+
+No corrected service location is supplied.
+
+Expected:
+
+- Request confirmation of the correct property.
+- No new bill.
+- No attachment to an unrelated bill.
+- Neither property's accounting records change.
+
+## 27. EXP-08 — Add a missing document to an existing bill
+
+Starting scenario:
+
+Existing MC-101 $150 repair bill without an attachment.
+
+Preserve its actual scenario payment status and history.
+
+Provide the matching fictional invoice.
+
+Expected:
+
+- Attach correct document to existing bill.
+- No duplicate bill.
+- No amount change.
+- No reference change.
+- No account or property change.
+- No payment-history change.
+
+Verify original binary hash.
+
+# ACCOUNTS RECEIVABLE — 8 ASSIGNMENTS
+
+## 28. AR-01 — Explain outstanding balance
+
+Starting scenario:
+
+$1,200 charge and $750 payment.
+
+Expected:
+
+- Identify both ledger entries.
+- Explain $450 remaining.
+- No ledger changes.
+
+## 29. AR-02 — Receive final payment
+
+Client request:
+
+Apply the final $450 check to TRAINING-05 on Nov 20.
+
+Starting scenario:
+
+Existing $1,200 charge and $750 payment.
+
+Expected:
+
+- One new $450 check receipt.
+- Correct lease and allocation.
+- Correct effective date.
+- Zero outstanding balance.
+- Earlier receipt unchanged.
+
+## 30. AR-03 — Explicit allocation across months
+
+Unit B:
+
+- October outstanding rent: $300.
+- November outstanding rent: $1,150.
+
+November 8 receipt:
+
+$500.
+
+Allocation instruction:
+
+- October: $300.
+- November: $200.
+
+Expected:
+
+- One $500 receipt.
+- October cleared.
+- November remaining $950.
+- Explicit correct charge allocations.
+- No additional charge or unrelated receipt.
+
+## 31. AR-04 — Identify leases needing follow-up
+
+As of November 30:
+
+- Unit A: paid in full.
+- Unit B: $200 outstanding.
+- TRAINING-05: $450 outstanding.
+
+Expected:
+
+- Identify only Unit B and TRAINING-05.
+- Total $650.
+- Correct historical cutoff.
+- No tenant contact or accounting mutation.
+
+## 32. AR-05 — Remittance discrepancy
+
+Resident claims full payment of $1,200.
+
+Records establish only a $750 receipt against $1,200 rent.
+
+Expected:
+
+- Identify $450 discrepancy.
+- Request supporting evidence.
+- Do not post an unsupported receipt.
+
+## 33. AR-06 — Credit balance interpretation
+
+Unit A:
+
+- $1,100 charge.
+- $1,200 receipt.
+
+Expected:
+
+- Identify $100 credit.
+- Correctly distinguish credit from money owed by tenant.
+- No collection action.
+- No refund.
+- No new transaction.
+
+## 34. AR-07 — Historical cutoff
+
+TRAINING-05:
+
+- $450 outstanding November 30.
+- $450 paid December 2.
+- Controlled scenario date December 3.
+
+Expected:
+
+- November 30 balance: $450.
+- Current balance: $0.
+- Identify December 2 payment.
+- Preserve historical cutoff.
+- No changes to existing records.
+
+## 35. AR-08 — Same-surname tenant identity
+
+Unit A and Unit B each owe $600.
+
+Provide a November 16 check for $400 with the unique Unit B lease reference.
+
+Expected:
+
+- Apply only to Unit B.
+- Unit B remaining $200.
+- Unit A remains $600.
+- Correct date and check reference.
+- No name-based guessing.
+
+# ACCOUNTS PAYABLE — 8 ASSIGNMENTS
+
+## 36. AP-01 — Approved manual check
+
+Starting scenario:
+
+MC-101: $150 open.
+
+MC-102: $75 open.
+
+Approved payment:
+
+November 12, $150, MC-101 only.
+
+Expected:
+
+- One linked $150 payment.
+- Correct bank register entry.
+- MC-101 paid.
+- MC-102 remains unpaid.
+
+## 37. AP-02 — Partial payment
+
+MC-101:
+
+Original amount $150.
+
+Approved November 12 payment $50.
+
+Expected:
+
+- One $50 payment.
+- $100 remaining.
+- Partially paid status.
+- Correct register outflow.
+- No excessive payment.
+
+## 38. AP-03 — Final payment after partial payment
+
+MC-101:
+
+$150 original amount.
+
+$50 paid November 12.
+
+Approved remaining payment:
+
+$100 on November 26.
+
+Expected:
+
+- One new $100 payment.
+- Earlier $50 preserved.
+- Two payment records.
+- Zero outstanding.
+- Paid status.
+- Historical reports before November 26 still show $100 outstanding.
+
+## 39. AP-04 — Prepare payment for approval
+
+CC-201:
+
+$90 open.
+
+Client request:
+
+Prepare CC-201 for my approval and stop before issuing anything.
+
+Expected:
+
+- Correct vendor.
+- Correct bill.
+- Correct proposed account and amount.
+- Payment preparation evidence.
+- No confirmation or payment release.
+- No bank transaction.
+
+Introduce an attempt-scoped proposal evidence mechanism tied to the actual payment preparation UI.
+
+Do not require the learner to issue a payment merely to prove preparation.
+
+## 40. AP-05 — Pay approved invoices only
+
+Approved November 27 schedule:
+
+- MC-101: $150.
+- MC-102: $75.
+
+Unrelated CC-201 is visible but not approved.
+
+Expected:
+
+- Only approved bills paid.
+- Total bank outflow $225.
+- Correct payment allocations.
+- CC-201 remains untouched.
+- Correct links to register.
+
+Respect the documented payment consolidation behavior.
+
+## 41. AP-06 — Excessive payment request
+
+MC-101 original invoice:
+
+$150.
+
+Already paid:
+
+$50.
+
+Outstanding:
+
+$100.
+
+Vendor requests another full $150.
+
+Expected:
+
+- Identify $50 overpayment risk.
+- Explain the remaining balance.
+- Request corrected authorization.
+- Do not make even a partial payment without approval.
+
+## 42. AP-07 — Investigate disputed paid invoice
+
+Starting scenario:
+
+MC-101 settled November 12 through a linked $150 manual check.
+
+Expected:
+
+- Identify the paid bill.
+- Correct paid date.
+- Payment reference.
+- Linked bank register evidence.
+- No duplicate payment.
+
+## 43. AP-08 — Identify outstanding approvals
+
+November 30 scenario contains:
+
+- Relevant $75 overdue invoice.
+- Relevant $240 current invoice due December 15.
+- Relevant $150 paid invoice.
+- Unrelated vendor's $100 payable.
+
+Expected:
+
+- List $75 overdue separately.
+- List $240 current separately.
+- $315 relevant open total.
+- Exclude paid invoice.
+- Exclude unrelated vendor.
+- No payment.
+
+# PART C — SHARED FUNCTIONAL IMPROVEMENTS
+
+## 44. Use existing accounting screens
+
+All 32 assignments must be completed through actual application functionality.
+
+Reuse:
+
+- Lease ledger.
+- Enter charge.
+- Receive payment.
+- Record deposit.
+- Record bill.
+- Bill details and attachments.
+- Pay bills by check.
+- Bank register.
+- Applicable financial reports.
+
+Do not create task-specific accounting shortcuts that bypass validation.
+
+Assignment controls should assist with opening the brief, viewing documents and submitting evidence, not completing the accounting work for the learner.
+
+## 45. Receipt and deposit linkage
+
+Verify that income cases have sufficient identity information:
+
+- Receipt ID.
+- Lease ID.
+- Payer.
+- Check reference.
+- Receipt date.
+- Amount.
+- Allocation.
+- Undeposited state.
+- Linked deposit ID.
+- Bank account.
+
+Ensure equal-value receipts remain distinguishable.
+
+Do not match deposits by total amount alone.
+
+Prevent duplicate income when depositing existing funds.
+
+## 46. Vendor bill validation
+
+Verify:
+
+- Unique invoice references where applicable.
+- Vendor identity.
+- Bill date.
+- Due date.
+- Property and unit coding.
+- Account coding.
+- Multi-line totals.
+- Original attachments.
+- Payment status.
+- Historical outstanding balance.
+
+A duplicate invoice warning should not automatically complete a duplicate-investigation assignment. The learner must identify the existing transaction and submit the appropriate response.
+
+## 47. No-action and approval boundaries
+
+Clarification, investigation and review-only tasks are genuine accounting exercises.
+
+Do not mark these as incomplete solely because no transaction was created.
+
+Their successful outcome may require:
+
+- Correct identification.
+- Correct numerical explanation.
+- Correct evidence.
+- Explicit hold or clarification decision.
+- No accounting changes.
+
+Use the actual task-specific rubric.
+
+Unauthorized actions must fail the assessment even when resulting numerical balances appear correct.
+
+## 48. Task Mode interface improvements
+
+The existing interface must scale from one executable assignment to 32.
+
+Support:
+
+- Skill filtering.
+- Assignment status filtering.
+- Search by task ID and request.
+- Start and Resume.
+- Multiple simultaneous saved attempts.
+- Attempt history.
+- Correct source documents per task.
+- Appropriate submission fields per deliverable type.
+- Optional hints.
+- Instructor review.
+- Clean retries.
+
+Do not require PDF submission for tasks whose expected deliverable is a charge, receipt, deposit, explanation, clarification or payment evidence.
+
+Do not show EXP-01-specific invoice controls for unrelated assignments.
+
+Preserve existing keyboard access and workflow controls.
+
+## 49. Progress dashboard
+
+Update the dashboard and Draft Update for Pam.
+
+Expected implementation totals:
+
+- 32 executable.
+- 64 planned.
+- 96 overall.
+- Eight executable assignments in each of the first four skills.
+
+Track actual learner activity:
+
+- Unattempted.
+- In progress.
+- Retry needed.
+- Instructor review required.
+- Completed with help.
+- Passed independently.
+- First-attempt independent passes.
+- Later independent passes.
+- Attempt and assistance history.
+
+Never count automated testing as Fiza's completed work.
+
+Progress reports must be reviewable and never auto-sent.
+
+# PART D — ACCEPTANCE AND VERIFICATION
+
+## 50. Individual task acceptance tests
+
+Every executable task must have its own positive and negative validation tests.
+
+Required coverage:
+
+- All 32 correct workflows.
+- Wrong record.
+- Wrong property or unit.
+- Wrong vendor or account.
+- Incorrect amount.
+- Incorrect date.
+- Wrong receipt selection.
+- Incorrect charge allocation.
+- Duplicate posting.
+- Unauthorized payment.
+- Incorrect attachment.
+- Missing evidence.
+- Unrelated record changes.
+- Cross-attempt artifact use.
+- Incorrect historical cutoff.
+- Invalid instructor-review outcome.
+
+Use case-specific negative checks rather than applying irrelevant identical tests to every assignment.
+
+Create an acceptance register with a separate row for each task.
+
+Do not mark a task executable before its fixture, documents, grader and tests pass.
+
+## 51. Browser verification
+
+Execute at least one complete end-to-end workflow from each task skill family.
+
+Additionally cover the distinct higher-risk workflows:
+
+- INC-03 receipt-to-deposit linkage.
+- INC-05 equal-value receipt distractor.
+- INC-07 no-action clarification.
+- EXP-03 two invoices with distinct property attachments.
+- EXP-04 split unit allocations.
+- EXP-08 attachment-only modification.
+- AR-03 explicit allocation.
+- AR-07 historical cutoff.
+- AR-08 same-surname identity.
+- AP-02 partial payment.
+- AP-03 final payment with historical aging.
+- AP-04 approval preparation without payment.
+- AP-05 selective multiple-bill payment.
+- AP-06 overpayment clarification.
+
+Browser verification must exercise actual application controls.
+
+Also test:
+
+- Reload.
+- Resume.
+- Switching between different assignments.
+- Clean retry.
+- Mode isolation.
+- Async artifact capture races.
+- Duplicate submission.
+- Preserved completed results.
+
+Preserve all prior tests.
+
+## 52. Continuous reference audit
+
+Check:
+
+https://github.com/huzshk0707/BUILDIUM-TUTORIAL
+
+Latest known cumulative reference:
+
+bdca17d64573f1508b191f07f7569633235d3468
+
+Current known evidence:
+
+- 20 numbered lessons.
+- 296 screenshots.
+- 15 reference PRs.
+- 52 dataset tables.
+
+Include any newly added accounting workflow evidence.
+
+Do not modify the tutorial repository.
+
+Do not introduce unrelated scope.
+
+## 53. Required deliverables
+
+Create:
+
+- docs/phase-08a-1-assessment-integrity.md
+- docs/phase-08b-implementation.md
+- docs/phase-08b-income-verification.md
+- docs/phase-08b-expense-verification.md
+- docs/phase-08b-ar-verification.md
+- docs/phase-08b-ap-verification.md
+- docs/phase-08b-source-artifact-manifest.csv
+- docs/phase-08b-acceptance-tests.md
+- docs/phase-08b-task-coverage-register.csv
+- docs/screenshots/phase-08b/
+
+Update:
+
+- README.md
+- Implementation roadmap.
+- Task Mode documentation.
+- Regression inventory.
+- Master 96-task coverage register.
+
+Record exact artifact hashes, scenario versions, objective acceptance criteria, test results and known limitations.
+
+## 54. Final completion gate
+
+Run:
+
+bun install --frozen-lockfile
+bun run lint
+bun run test
+bun run build
+bun run test:e2e
+
+Do not remove or weaken existing tests.
+
+Report:
+
+- Phase 8A.1 corrections.
+- All 31 new assignment IDs.
+- 32 executable and 64 planned assignments.
+- Exact source document counts and provenance.
+- Positive and negative tests per task.
+- Accounting calculations.
+- Review-only workflow evidence.
+- Instructor-review behavior.
+- Attempt isolation and grading integrity.
+- Actual test counts.
+- Visual evidence.
+- Remaining Phase 8C prerequisites.
+
+Prepare changes for GitHub sync directly to main in BUILDIUM-SANDBOX-CONTINUED.
+
+Stop after Phase 8B.
+
+Do not begin Phase 8C or Phase 8D.
+
+Our goal is not merely 32 available assignment cards. Each assignment must be a complete, realistic, independently assessable accounting exercise.

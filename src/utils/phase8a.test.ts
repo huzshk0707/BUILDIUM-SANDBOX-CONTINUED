@@ -186,12 +186,12 @@ test('Phase 8A — 96-assignment index, Phase 8A boundary, and learner-safe brie
     assert.equal(count, 8, `Expected 8 tasks for ${skill.code}, got ${count}`);
   }
 
-  // Only EXP-01 is executable in Phase 8A; 95 remain planned
+  // Phase 8B: 32 transaction tasks (INC/EXP/AR/AP) are executable; 64 report/owner briefs remain planned
   const executable = getExecutableTasks();
   const planned = getPlannedTasks();
-  assert.equal(executable.length, 1);
-  assert.equal(executable[0].id, EXP01_TASK_ID);
-  assert.equal(planned.length, 95);
+  assert.equal(executable.length, 32);
+  assert.ok(executable.some((t) => t.id === EXP01_TASK_ID));
+  assert.equal(planned.length, 64);
 
   // Learner-facing EXP-01 brief must not leak private expected totals or aging buckets
   const exp01 = getTaskBriefById('EXP-01');
@@ -513,13 +513,13 @@ test('Phase 8A — Store attempt isolation, clean retry history, and honest prog
 
   // Initially zero fabricated progress
   const initialProgress = computeOverallProgress(PAM_SKILLS, TASK_BANK_INDEX, []);
-  assert.equal(initialProgress.executableCount, 1);
-  assert.equal(initialProgress.plannedCount, 95);
+  assert.equal(initialProgress.executableCount, 32);
+  assert.equal(initialProgress.plannedCount, 64);
   assert.equal(initialProgress.attemptedCount, 0);
   assert.equal(initialProgress.passedSoloCount, 0);
 
   // Planned assignment must be rejected
-  const blocked = await useTaskModeStore.getState().startNewAttempt('EXP-02');
+  const blocked = await useTaskModeStore.getState().startNewAttempt('PL-01');
   assert.equal(blocked.ok, false);
 
   // Start Attempt #1 for EXP-01
@@ -633,8 +633,8 @@ test('Phase 8A — Store attempt isolation, clean retry history, and honest prog
   );
   assert.ok(draft.includes('EXP-01'));
   assert.ok(draft.includes('Passed independently'));
-  assert.ok(draft.includes('Executable in sandbox (Phase 8A): 1 of 96'));
-  assert.ok(draft.includes('Planned for upcoming phases (8B–8D): 95 of 96'));
+  assert.ok(draft.includes('Executable in sandbox (Phase 8B): 32 of 96'));
+  assert.ok(draft.includes('Planned for upcoming phases (8C–8D): 64 of 96'));
   assert.ok(!draft.includes('privateRubric'));
 
   // Clean up test attempts and confirm Live Mode still intact

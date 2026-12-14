@@ -13,17 +13,21 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { PAM_SKILLS, TASK_BANK_INDEX } from '../../data/taskBankIndex';
+import { getTaskBriefById, PAM_SKILLS, TASK_BANK_INDEX } from '../../data/taskBankIndex';
 import { useTaskModeStore } from '../../store/useTaskModeStore';
 import {
   computeOverallProgress,
   generateDraftUpdateForPam,
   resolveTaskOutcome,
 } from '../../taskMode/progressAnalytics';
-import { loadVerifiedExp01InvoiceBytes } from '../../taskMode/scenarios/exp01Scenario';
+import { loadVerifiedSourceArtifactBytes } from '../../taskMode/engine/sourceArtifactLoader';
 import { formatExactFileSize } from '../../utils/documentBlobStore';
 import { triggerBlobDownload } from '../../utils/reportExport';
-import type { PamSkillCode, TaskOutcomeStatus } from '../../types/taskMode';
+import type {
+  PamSkillCode,
+  TaskOutcomeStatus,
+  TaskSourceArtifactSpec,
+} from '../../types/taskMode';
 
 type HubTab = 'inbox' | 'progress';
 
@@ -38,6 +42,11 @@ function formatOutcomePill(outcome: TaskOutcomeStatus) {
       return {
         label: 'Completed with help',
         className: 'border-[#b5d4ea] bg-[#e8f2fa] text-[#1b5784]',
+      };
+    case 'instructor_review_required':
+      return {
+        label: 'Instructor review required',
+        className: 'border-[#c4c2ea] bg-[#eef0fc] text-[#3a368a]',
       };
     case 'retry':
       return {
@@ -69,6 +78,7 @@ export const TaskModeHubPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<HubTab>('inbox');
   const [skillFilter, setSkillFilter] = useState<'ALL' | PamSkillCode>('ALL');
   const [readinessFilter, setReadinessFilter] = useState<'all' | 'executable' | 'planned'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | TaskOutcomeStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [startingTaskId, setStartingTaskId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -89,13 +99,18 @@ export const TaskModeHubPage: React.FC = () => {
     return TASK_BANK_INDEX.filter((task) => {
       if (skillFilter !== 'ALL' && task.skillCode !== skillFilter) return false;
       if (readinessFilter !== 'all' && task.readiness !== readinessFilter) return false;
+      if (statusFilter !== 'all') {
+        const outcome = resolveTaskOutcome(task.id, attempts);
+        if (outcome !== statusFilter) return false;
+      }
       if (q) {
-        const hay = `${task.id} ${task.skillName} ${task.area} ${task.request} ${task.propertyContext}`.toLowerCase();
+        const hay =
+          `${task.id} ${task.skillName} ${task.area} ${task.request} ${task.propertyContext} ${task.deliverableLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [skillFilter, readinessFilter, searchQuery]);
+  }, [skillFilter, readinessFilter, statusFilter, searchQuery, attempts]);
 
   const executableTasks = filteredTasks.filter((t) => t.readiness === 'executable');
   const plannedTasks = filteredTasks.filter((t) => t.readiness === 'planned');
@@ -110,33 +125,36 @@ export const TaskModeHubPage: React.FC = () => {
         setStatusNotice(res.error ?? 'Unable to start assignment.');
         return;
       }
-      navigate('/accounting/bills/unpaid');
+      const brief = getTaskBriefById(taskId);
+      navigate(brief?.entryRoute ?? '/accounting/bills/unpaid');
     } finally {
       setStartingTaskId(null);
     }
   };
 
   const handleResumeTask = (attemptId: string) => {
+    const targetAttempt = attempts.find((a) => a.id === attemptId);
     const res = resumeAttempt(attemptId);
     if (!res.ok) {
       setStatusNotice(res.error ?? 'Unable to resume attempt.');
       return;
     }
     setDrawerOpen(true, 'brief');
-    navigate('/accounting/bills/unpaid');
+    const brief = getTaskBriefById(targetAttempt?.taskId);
+    navigate(brief?.entryRoute ?? '/accounting/bills/unpaid');
   };
 
-  const handleDownloadExp01Invoice = async () => {
+  const handleDownloadSourceDoc = async (doc: TaskSourceArtifactSpec) => {
     setStatusNotice(null);
     try {
-      const { bytes, sha256 } = await loadVerifiedExp01InvoiceBytes();
-      triggerBlobDownload(bytes, 'application/pdf', 'CC-318.pdf');
+      const { bytes, sha256 } = await loadVerifiedSourceArtifactBytes(doc);
+      triggerBlobDownload(bytes, doc.mimeType || 'application/pdf', doc.fileName);
       setStatusNotice(
-        `Verified original CC-318.pdf (SHA-256 ${sha256.slice(0, 12)}…) and downloaded.`
+        `Verified ${doc.fileName} (SHA-256 ${sha256.slice(0, 12)}…) and downloaded.`
       );
     } catch (err) {
       setStatusNotice(
-        err instanceof Error ? err.message : 'Unable to download original CC-318.pdf.'
+        err instanceof Error ? err.message : `Unable to download ${doc.fileName}.`
       );
     }
   };
@@ -147,7 +165,7 @@ export const TaskModeHubPage: React.FC = () => {
       setCopiedDraft(true);
       window.setTimeout(() => setCopiedDraft(false), 2000);
     } catch {
-      // Fallback: offer download
+      // Fallback: download .txt button remains available
     }
   };
 
@@ -159,7 +177,7 @@ export const TaskModeHubPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#14364d] px-2 py-0.5 text-[11px] font-semibold tracking-wider text-white uppercase">
               <Briefcase className="h-3 w-3 text-[#7ad08b]" />
-              <span>Phase 8A · Accounting Task Mode</span>
+              <span>Phase 8B · Accounting Task Mode</span>
             </span>
             <span className="rounded-[3px] border border-[#dce1e6] bg-[#f7f9fa] px-2 py-0.5 text-[11px] text-[#5c6873]">
               Separate from Buildium Staff Tasks module
@@ -169,9 +187,10 @@ export const TaskModeHubPage: React.FC = () => {
             Pam&apos;s Accounting Task Inbox
           </h1>
           <p className="mt-1 max-w-3xl text-[13px] text-[#5c6873]">
-            Complete realistic client accounting assignments inside the existing Buildium
-            accounting screens. Each attempt runs in its own isolated namespace without changing
-            Live Mode, Practice Mode, or Portfolio 2026.
+            Complete realistic client accounting assignments across Income, Expenses, Accounts
+            Receivable, and Accounts Payable inside the Buildium accounting screens. Each attempt
+            runs in its own isolated namespace without changing Live Mode, Practice Mode, or
+            Portfolio 2026.
           </p>
         </div>
 
@@ -234,7 +253,7 @@ export const TaskModeHubPage: React.FC = () => {
         <div className="space-y-6">
           {/* Filter Bar */}
           <div className="flex flex-wrap items-end gap-3 rounded-[4px] border border-[#dce1e6] bg-[#f8fafc] p-4">
-            <div className="min-w-[240px] flex-1">
+            <div className="min-w-[220px] flex-1">
               <label className="mb-1 block text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
                 Search Assignments
               </label>
@@ -245,13 +264,13 @@ export const TaskModeHubPage: React.FC = () => {
                   data-testid="task-mode.inbox.search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by Task ID (e.g. EXP-01), skill, or request..."
+                  placeholder="Search by Task ID (e.g. INC-05, EXP-01, AP-04), skill, or request..."
                   className="h-[36px] w-full rounded-[4px] border border-[#cfd7de] bg-white pr-3 pl-8 text-[13px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="w-[260px]">
+            <div className="w-[245px]">
               <label className="mb-1 block text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
                 Pam&apos;s Skill Area
               </label>
@@ -261,7 +280,7 @@ export const TaskModeHubPage: React.FC = () => {
                 onChange={(e) => setSkillFilter(e.target.value as 'ALL' | PamSkillCode)}
                 className="h-[36px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[13px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
               >
-                <option value="ALL">All 12 skills (96 briefs)</option>
+                <option value="ALL">All 12 skills ({progress.totalBriefs} briefs)</option>
                 {PAM_SKILLS.map((skill) => (
                   <option key={skill.code} value={skill.code}>
                     {skill.code} — {skill.name} (8)
@@ -270,7 +289,7 @@ export const TaskModeHubPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="w-[180px]">
+            <div className="w-[175px]">
               <label className="mb-1 block text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
                 Availability
               </label>
@@ -282,9 +301,31 @@ export const TaskModeHubPage: React.FC = () => {
                 }
                 className="h-[36px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[13px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
               >
-                <option value="all">All (96)</option>
-                <option value="executable">Available now (1)</option>
-                <option value="planned">Planned (95)</option>
+                <option value="all">All ({progress.totalBriefs})</option>
+                <option value="executable">Available now ({progress.executableCount})</option>
+                <option value="planned">Planned ({progress.plannedCount})</option>
+              </select>
+            </div>
+
+            <div className="w-[185px]">
+              <label className="mb-1 block text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
+                Attempt Status
+              </label>
+              <select
+                data-testid="task-mode.inbox.filter-status"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'all' | TaskOutcomeStatus)
+                }
+                className="h-[36px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[13px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
+              >
+                <option value="all">All statuses</option>
+                <option value="unattempted">Unattempted</option>
+                <option value="in_progress">In progress</option>
+                <option value="passed_independently">Passed independently</option>
+                <option value="completed_with_help">Completed with help</option>
+                <option value="instructor_review_required">Instructor review required</option>
+                <option value="retry">Retry needed</option>
               </select>
             </div>
           </div>
@@ -292,158 +333,168 @@ export const TaskModeHubPage: React.FC = () => {
           {/* Available Now Section */}
           {executableTasks.length > 0 && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[14px] font-semibold text-[#14364d]">
-                  Available Assignments ({executableTasks.length})
+                  Available Assignments ({executableTasks.length} of {progress.executableCount})
                 </h2>
                 <span className="text-[12px] text-[#5c6873]">
-                  State-based grading · Original source documents · Isolated attempts
+                  State-based grading · Verified source documents · Isolated attempts
                 </span>
               </div>
 
-              {executableTasks.map((task) => {
-                const outcome = resolveTaskOutcome(task.id, attempts);
-                const pill = formatOutcomePill(outcome);
-                const taskAttempts = attempts
-                  .filter((a) => a.taskId === task.id)
-                  .sort((a, b) => b.attemptNumber - a.attemptNumber);
-                const resumableAttempt =
-                  taskAttempts.find((a) => a.id === activeAttemptId) ?? taskAttempts[0];
+              <div className="space-y-3">
+                {executableTasks.map((task) => {
+                  const outcome = resolveTaskOutcome(task.id, attempts);
+                  const pill = formatOutcomePill(outcome);
+                  const taskAttempts = attempts
+                    .filter((a) => a.taskId === task.id)
+                    .sort((a, b) => b.attemptNumber - a.attemptNumber);
+                  const resumableAttempt =
+                    taskAttempts.find((a) => a.id === activeAttemptId) ?? taskAttempts[0];
 
-                return (
-                  <article
-                    key={task.id}
-                    data-testid={`task-mode.card.${task.id}`}
-                    className="rounded-[4px] border-2 border-[#66b376]/70 bg-white p-5 shadow-[0_2px_8px_rgba(16,38,56,0.06)]"
-                  >
-                    <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-[3px] bg-[#14364d] px-2 py-0.5 text-[11.5px] font-bold text-white">
-                            {task.id}
-                          </span>
-                          <span className="text-[12px] font-semibold text-[#2974a6]">
-                            {task.skillName}
-                          </span>
-                          <span className="rounded-[3px] border border-[#a9dbb6] bg-[#eef9f0] px-2 py-0.5 text-[11px] font-semibold text-[#1f6b35]">
-                            Executable · Phase 8A
-                          </span>
-                          <span
-                            data-testid={`task-mode.card.${task.id}.outcome`}
-                            className={`rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold ${pill.className}`}
-                          >
-                            {pill.label}
-                          </span>
-                        </div>
-                        <p
-                          data-testid={`task-mode.card.${task.id}.request`}
-                          className="pt-1.5 text-[14.5px] leading-relaxed font-medium text-[#22292f]"
-                        >
-                          &ldquo;{task.request}&rdquo;
-                        </p>
-                      </div>
-
-                      <div className="shrink-0 space-y-0.5 text-[12px] text-[#5c6873] md:text-right">
-                        <div>
-                          Due: <strong className="text-[#22292f]">{task.dueDate}</strong>
-                        </div>
-                        <div>Property: {task.propertyContext}</div>
-                        <div>Deliverable: {task.deliverableLabel}</div>
-                      </div>
-                    </div>
-
-                    {/* Source files */}
-                    {task.sourceArtifacts.length > 0 && (
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#e2e7ec] bg-[#f8fafc] px-3.5 py-2.5">
-                        {task.sourceArtifacts.map((doc) => (
-                          <div key={doc.id} className="flex flex-wrap items-center gap-3">
-                            <div className="flex items-center gap-2 text-[12.5px]">
-                              <FileText className="h-4 w-4 text-[#2974a6]" />
-                              <span className="font-semibold text-[#22292f]">{doc.fileName}</span>
-                              <span className="text-[11.5px] text-[#5c6873]">
-                                ({formatExactFileSize(doc.sizeBytes)} · SHA-256{' '}
-                                <span className="font-mono">{doc.sha256.slice(0, 12)}</span>)
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              data-testid={`task-mode.inbox.download.${doc.fileName}`}
-                              onClick={() => void handleDownloadExp01Invoice()}
-                              className="inline-flex items-center gap-1 rounded-[3px] border border-[#cfd7de] bg-white px-2.5 py-1 text-[12px] font-medium text-[#2974a6] hover:bg-[#edf5fa]"
+                  return (
+                    <article
+                      key={task.id}
+                      data-testid={`task-mode.card.${task.id}`}
+                      className="rounded-[4px] border border-[#b9dfc2] bg-white p-4 shadow-[0_1px_4px_rgba(16,38,56,0.05)]"
+                    >
+                      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-[3px] bg-[#14364d] px-2 py-0.5 font-mono text-[11.5px] font-bold text-white">
+                              {task.id}
+                            </span>
+                            <span className="text-[12px] font-semibold text-[#2974a6]">
+                              {task.skillName}
+                            </span>
+                            <span className="rounded-[3px] border border-[#a9dbb6] bg-[#eef9f0] px-2 py-0.5 text-[11px] font-semibold text-[#1f6b35]">
+                              Executable · {task.plannedMilestone}
+                            </span>
+                            <span
+                              data-testid={`task-mode.card.${task.id}.outcome`}
+                              className={`rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold ${pill.className}`}
                             >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>Download original PDF</span>
-                            </button>
+                              {pill.label}
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
+                          <p
+                            data-testid={`task-mode.card.${task.id}.request`}
+                            className="pt-1 text-[14px] leading-relaxed font-medium text-[#22292f]"
+                          >
+                            &ldquo;{task.request}&rdquo;
+                          </p>
+                        </div>
 
-                    {/* Actions */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {resumableAttempt ? (
-                          <>
-                            <button
-                              type="button"
-                              data-testid={`task-mode.action.resume.${task.id}`}
-                              onClick={() => handleResumeTask(resumableAttempt.id)}
-                              className="inline-flex h-[36px] items-center gap-1.5 rounded-[4px] bg-[#66b376] px-4 text-[13px] font-semibold text-white hover:bg-[#55a265]"
-                            >
-                              <Play className="h-3.5 w-3.5" />
-                              <span>Resume Attempt #{resumableAttempt.attemptNumber}</span>
-                            </button>
+                        <div className="shrink-0 space-y-0.5 text-[12px] text-[#5c6873] md:text-right">
+                          <div>
+                            Due: <strong className="text-[#22292f]">{task.dueDate}</strong>
+                          </div>
+                          <div>Property: {task.propertyContext}</div>
+                          <div>Deliverable: {task.deliverableLabel}</div>
+                        </div>
+                      </div>
+
+                      {/* Source files */}
+                      {task.sourceArtifacts.length > 0 && (
+                        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-[4px] border border-[#e2e7ec] bg-[#f8fafc] px-3 py-2">
+                          {task.sourceArtifacts.map((doc) => (
+                            <div key={doc.id} className="flex flex-wrap items-center gap-2.5">
+                              <div className="flex items-center gap-1.5 text-[12px]">
+                                <FileText className="h-3.5 w-3.5 text-[#2974a6]" />
+                                <span className="font-semibold text-[#22292f]">
+                                  {doc.fileName}
+                                </span>
+                                <span className="text-[11px] text-[#5c6873]">
+                                  ({formatExactFileSize(doc.sizeBytes)} · SHA-256{' '}
+                                  <span className="font-mono">{doc.sha256.slice(0, 12)}</span>)
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid={`task-mode.inbox.download.${doc.fileName}`}
+                                onClick={() => void handleDownloadSourceDoc(doc)}
+                                className="inline-flex items-center gap-1 rounded-[3px] border border-[#cfd7de] bg-white px-2 py-0.5 text-[11.5px] font-medium text-[#2974a6] hover:bg-[#edf5fa]"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>
+                                  {doc.provenance === 'original-planning-kit'
+                                    ? 'Download original PDF'
+                                    : 'Download PDF'}
+                                </span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Actions */}
+                      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {resumableAttempt ? (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`task-mode.action.resume.${task.id}`}
+                                onClick={() => handleResumeTask(resumableAttempt.id)}
+                                className="inline-flex h-[34px] items-center gap-1.5 rounded-[4px] bg-[#66b376] px-3.5 text-[12.5px] font-semibold text-white hover:bg-[#55a265]"
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                <span>Resume Attempt #{resumableAttempt.attemptNumber}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={startingTaskId === task.id}
+                                data-testid={`task-mode.action.retry.${task.id}`}
+                                onClick={() => void handleStartTask(task.id)}
+                                className="inline-flex h-[34px] items-center gap-1.5 rounded-[4px] border border-[#cfd7de] bg-white px-3 text-[12.5px] font-medium text-[#22292f] hover:bg-[#f4f6f8]"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5 text-[#2974a6]" />
+                                <span>Start Clean Retry</span>
+                              </button>
+                            </>
+                          ) : (
                             <button
                               type="button"
                               disabled={startingTaskId === task.id}
-                              data-testid={`task-mode.action.retry.${task.id}`}
+                              data-testid={`task-mode.action.start.${task.id}`}
                               onClick={() => void handleStartTask(task.id)}
-                              className="inline-flex h-[36px] items-center gap-1.5 rounded-[4px] border border-[#cfd7de] bg-white px-3.5 text-[13px] font-medium text-[#22292f] hover:bg-[#f4f6f8]"
+                              className="inline-flex h-[34px] items-center gap-1.5 rounded-[4px] bg-[#66b376] px-3.5 text-[12.5px] font-semibold text-white hover:bg-[#55a265] disabled:opacity-60"
                             >
-                              <RotateCcw className="h-3.5 w-3.5 text-[#2974a6]" />
-                              <span>Start Clean Retry</span>
+                              <Play className="h-3.5 w-3.5" />
+                              <span>
+                                {startingTaskId === task.id
+                                  ? 'Preparing scenario...'
+                                  : 'Start Assignment'}
+                              </span>
                             </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={startingTaskId === task.id}
-                            data-testid={`task-mode.action.start.${task.id}`}
-                            onClick={() => void handleStartTask(task.id)}
-                            className="inline-flex h-[36px] items-center gap-1.5 rounded-[4px] bg-[#66b376] px-4 text-[13px] font-semibold text-white hover:bg-[#55a265] disabled:opacity-60"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            <span>
-                              {startingTaskId === task.id ? 'Preparing scenario...' : 'Start Assignment'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
+                          )}
+                        </div>
 
-                      <div className="flex items-center gap-1.5 text-[11.5px] text-[#5c6873]">
-                        <ShieldCheck className="h-3.5 w-3.5 text-[#66b376]" />
-                        <span>
-                          {taskAttempts.length} attempt{taskAttempts.length === 1 ? '' : 's'}{' '}
-                          recorded · Isolated from Live &amp; Practice Modes
-                        </span>
+                        <div className="flex items-center gap-1.5 text-[11.5px] text-[#5c6873]">
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#66b376]" />
+                          <span>
+                            {taskAttempts.length} attempt{taskAttempts.length === 1 ? '' : 's'}{' '}
+                            recorded · Isolated from Live &amp; Practice Modes
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
+                    </article>
+                  );
+                })}
+              </div>
             </section>
           )}
 
-          {/* Planned Assignments Section (95 of 96) */}
+          {/* Planned Assignments Section (64 of 96) */}
           {plannedTasks.length > 0 && (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[14px] font-semibold text-[#22292f]">
-                  Planned Syllabus Assignments ({plannedTasks.length} of 95)
+                  Planned Syllabus Assignments ({plannedTasks.length} of {progress.plannedCount})
                 </h2>
                 <span className="text-[12px] text-[#5c6873]">
                   Indexed from phase-8-task-bank.csv — unavailable until their fixtures and graders
-                  are implemented in Phases 8B–8D
+                  are implemented in Phases 8C–8D
                 </span>
               </div>
 
@@ -487,12 +538,18 @@ export const TaskModeHubPage: React.FC = () => {
               </div>
             </section>
           )}
+
+          {executableTasks.length === 0 && plannedTasks.length === 0 && (
+            <div className="rounded-[4px] border border-[#dce1e6] bg-white px-4 py-8 text-center text-[13px] text-[#5c6873]">
+              No assignments match your current filters.
+            </div>
+          )}
         </div>
       ) : (
         /* Progress Dashboard Tab */
         <div data-testid="task-mode.progress-dashboard" className="space-y-6">
           {/* Summary Cards: Application Readiness vs Learner Performance */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
             <div className="rounded-[4px] border border-[#dce1e6] bg-white p-3.5">
               <div className="text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
                 Executable
@@ -539,6 +596,10 @@ export const TaskModeHubPage: React.FC = () => {
               >
                 {progress.passedSoloCount}
               </div>
+              <div className="mt-0.5 text-[10.5px] text-[#326b41]">
+                1st-try: {progress.firstAttemptIndependentPassCount} · Retry:{' '}
+                {progress.laterIndependentPassCount}
+              </div>
             </div>
             <div className="rounded-[4px] border border-[#b5d4ea] bg-[#f2f8fc] p-3.5">
               <div className="text-[10.5px] font-semibold tracking-wider text-[#1b5784] uppercase">
@@ -549,6 +610,17 @@ export const TaskModeHubPage: React.FC = () => {
                 className="mt-1 text-[22px] font-semibold text-[#1b5784]"
               >
                 {progress.completedWithHelpCount}
+              </div>
+            </div>
+            <div className="rounded-[4px] border border-[#c4c2ea] bg-[#eef0fc] p-3.5">
+              <div className="text-[10.5px] font-semibold tracking-wider text-[#3a368a] uppercase">
+                Inst. Review
+              </div>
+              <div
+                data-testid="task-mode.metric.instructor-review"
+                className="mt-1 text-[22px] font-semibold text-[#3a368a]"
+              >
+                {progress.instructorReviewCount}
               </div>
             </div>
             <div className="rounded-[4px] border border-[#e8b4af] bg-[#fff8f8] p-3.5">
@@ -566,12 +638,13 @@ export const TaskModeHubPage: React.FC = () => {
 
           {/* 12-Skill Breakdown Table (matching Fiza-task-tracker.xlsx) */}
           <section className="overflow-x-auto rounded-[4px] border border-[#dce1e6] bg-white">
-            <div className="flex items-center justify-between border-b border-[#e2e7ec] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e7ec] px-4 py-3">
               <h2 className="text-[14px] font-semibold text-[#22292f]">
                 Pam&apos;s 12 Required Accounting Skills (8 Briefs Each)
               </h2>
               <span className="text-[12px] text-[#5c6873]">
-                Counts reflect actual verified attempts only — no fabricated results
+                Counts reflect actual verified learner attempts only — automated tests are never
+                included
               </span>
             </div>
             <table
@@ -587,6 +660,7 @@ export const TaskModeHubPage: React.FC = () => {
                   <th className="px-3 py-2.5 text-right">Attempted</th>
                   <th className="px-3 py-2.5 text-right">Passed Solo</th>
                   <th className="px-3 py-2.5 text-right">With Help</th>
+                  <th className="px-3 py-2.5 text-right">Review</th>
                   <th className="px-3 py-2.5 text-right">Retry</th>
                   <th className="px-4 py-2.5 text-right">Solo Rate</th>
                 </tr>
@@ -607,6 +681,9 @@ export const TaskModeHubPage: React.FC = () => {
                     <td className="px-3 py-2.5 text-right text-[#1b5784]">
                       {row.completedWithHelpCount}
                     </td>
+                    <td className="px-3 py-2.5 text-right text-[#3a368a]">
+                      {row.instructorReviewCount}
+                    </td>
                     <td className="px-3 py-2.5 text-right text-[#a32c20]">{row.retryCount}</td>
                     <td className="px-4 py-2.5 text-right">{row.soloRate.toFixed(1)}%</td>
                   </tr>
@@ -623,6 +700,9 @@ export const TaskModeHubPage: React.FC = () => {
                   </td>
                   <td className="px-3 py-2.5 text-right text-[#1b5784]">
                     {progress.completedWithHelpCount}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-[#3a368a]">
+                    {progress.instructorReviewCount}
                   </td>
                   <td className="px-3 py-2.5 text-right text-[#a32c20]">{progress.retryCount}</td>
                   <td className="px-4 py-2.5 text-right">{progress.soloRate.toFixed(1)}%</td>
@@ -643,8 +723,8 @@ export const TaskModeHubPage: React.FC = () => {
                 data-testid="task-mode.progress.no-attempts"
                 className="px-4 py-8 text-center text-[13px] text-[#6d7a87]"
               >
-                No assignments attempted yet. Start <strong>EXP-01</strong> from the Assignment
-                Inbox to record verified evidence.
+                No assignments attempted yet. Start any of the {progress.executableCount} available
+                assignments from the Assignment Inbox to record verified evidence.
               </div>
             ) : (
               <div className="divide-y divide-[#edf1f4]">
@@ -667,6 +747,11 @@ export const TaskModeHubPage: React.FC = () => {
                           >
                             {pill.label}
                           </span>
+                          {att.priorAssistanceAtStart && (
+                            <span className="rounded-[3px] border border-[#d6e0e8] bg-[#f4f8fb] px-2 py-0.5 text-[10.5px] font-medium text-[#35536b]">
+                              Prior task assistance
+                            </span>
+                          )}
                           <span className="text-[11.5px] text-[#5c6873]">
                             Hints: {att.hintsUsed} · Submissions: {att.submissions.length} ·
                             Artifacts: {att.generatedArtifacts.length}

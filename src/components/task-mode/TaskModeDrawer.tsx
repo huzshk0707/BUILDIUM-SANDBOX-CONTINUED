@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ClipboardList,
   Download,
   Eye,
   FileText,
@@ -17,9 +18,15 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { useTaskModeStore } from '../../store/useTaskModeStore';
 import { getTaskBriefById } from '../../data/taskBankIndex';
-import { loadVerifiedExp01InvoiceBytes } from '../../taskMode/scenarios/exp01Scenario';
+import { loadVerifiedSourceArtifactBytes } from '../../taskMode/engine/sourceArtifactLoader';
 import { formatExactFileSize } from '../../utils/documentBlobStore';
+import { formatCurrency } from '../../utils/formatters';
 import { triggerBlobDownload } from '../../utils/reportExport';
+import type {
+  StructuredResponseFieldSpec,
+  TaskSourceArtifactSpec,
+  TaskStructuredResponse,
+} from '../../types/taskMode';
 
 export const TaskModeDrawer: React.FC = () => {
   const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
@@ -27,6 +34,7 @@ export const TaskModeDrawer: React.FC = () => {
   const attempts = useTaskModeStore((s) => s.attempts);
   const drawerOpen = useTaskModeStore((s) => s.drawerOpen);
   const drawerTab = useTaskModeStore((s) => s.drawerTab);
+  const submittingAttemptId = useTaskModeStore((s) => s.submittingAttemptId);
   const setDrawerOpen = useTaskModeStore((s) => s.setDrawerOpen);
   const setDrawerTab = useTaskModeStore((s) => s.setDrawerTab);
   const revealHint = useTaskModeStore((s) => s.revealHint);
@@ -42,6 +50,7 @@ export const TaskModeDrawer: React.FC = () => {
   const brief = getTaskBriefById(attempt?.taskId);
 
   const [selectedArtifactIds, setSelectedArtifactIds] = useState<string[]>([]);
+  const [structuredResponse, setStructuredResponse] = useState<TaskStructuredResponse>({});
   const [replyText, setReplyText] = useState('');
   const [instructorReviewRequested, setInstructorReviewRequested] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -49,8 +58,30 @@ export const TaskModeDrawer: React.FC = () => {
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [sourceStatus, setSourceStatus] = useState<string | null>(null);
   const manualPdfInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset form inputs when switching to a different attempt
+  useEffect(() => {
+    const latestSub =
+      attempt && attempt.submissions.length > 0
+        ? attempt.submissions[attempt.submissions.length - 1]
+        : null;
+    setSelectedArtifactIds(
+      attempt ? attempt.generatedArtifacts.map((a) => a.id) : []
+    );
+    setStructuredResponse(latestSub?.structuredResponse ? { ...latestSub.structuredResponse } : {});
+    setReplyText(latestSub?.replyText ?? '');
+    setInstructorReviewRequested(Boolean(latestSub?.instructorReviewRequested));
+    setDrawerError(null);
+    setSourceStatus(null);
+    setPreviewDocId(null);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, [attempt?.id]);
 
   // Auto-select latest captured PDF when a new artifact is generated during the attempt
   const artifactCount = attempt?.generatedArtifacts.length ?? 0;
@@ -60,7 +91,7 @@ export const TaskModeDrawer: React.FC = () => {
     setSelectedArtifactIds((prev) => (prev.includes(latest.id) ? prev : [...prev, latest.id]));
   }, [attempt?.id, artifactCount]);
 
-  // Clean up object URL when drawer closes or unmounts
+  // Clean up object URL when drawer unmounts or preview changes
   useEffect(() => {
     return () => {
       if (previewUrl) {
@@ -82,44 +113,53 @@ export const TaskModeDrawer: React.FC = () => {
       ? attempt.submissions[attempt.submissions.length - 1]
       : null;
 
-  const handleDownloadSourceInvoice = async () => {
+  const isSubmitBusy = submitting || submittingAttemptId === attempt.id;
+  const showPdfSection = Boolean(brief.requiresPdfDeliverable) || attempt.generatedArtifacts.length > 0;
+  const structuredFields = brief.structuredFields ?? [];
+
+  const handleDownloadSourceDoc = async (doc: TaskSourceArtifactSpec) => {
     setDrawerError(null);
     setSourceStatus(null);
     try {
-      const { bytes, sha256 } = await loadVerifiedExp01InvoiceBytes();
-      triggerBlobDownload(bytes, 'application/pdf', 'CC-318.pdf');
+      const { bytes, sha256 } = await loadVerifiedSourceArtifactBytes(doc);
+      triggerBlobDownload(bytes, doc.mimeType || 'application/pdf', doc.fileName);
       setSourceStatus(
-        `Verified original CC-318.pdf (SHA-256 ${sha256.slice(0, 12)}…) and downloaded.`
+        `Verified ${doc.fileName} (SHA-256 ${sha256.slice(0, 12)}…) and downloaded.`
       );
     } catch (err) {
       setDrawerError(
-        err instanceof Error ? err.message : 'Unable to load original CC-318.pdf.'
+        err instanceof Error ? err.message : `Unable to load ${doc.fileName}.`
       );
     }
   };
 
-  const handleTogglePreviewSourceInvoice = async () => {
+  const handleTogglePreviewSourceDoc = async (doc: TaskSourceArtifactSpec) => {
     setDrawerError(null);
-    if (previewUrl) {
+    if (previewDocId === doc.id && previewUrl) {
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
+      setPreviewDocId(null);
       return;
     }
     try {
-      const { bytes, sha256 } = await loadVerifiedExp01InvoiceBytes();
+      const { bytes, sha256 } = await loadVerifiedSourceArtifactBytes(doc);
       const buffer = bytes.buffer.slice(
         bytes.byteOffset,
         bytes.byteOffset + bytes.byteLength
       ) as ArrayBuffer;
-      const blob = new Blob([buffer], { type: 'application/pdf' });
+      const blob = new Blob([buffer], { type: doc.mimeType || 'application/pdf' });
       const url = URL.createObjectURL(blob);
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       setPreviewUrl(url);
+      setPreviewDocId(doc.id);
       setSourceStatus(
-        `Previewing verified CC-318.pdf (${formatExactFileSize(bytes.byteLength)}, SHA-256 ${sha256.slice(0, 12)}…).`
+        `Previewing verified ${doc.fileName} (${formatExactFileSize(bytes.byteLength)}, SHA-256 ${sha256.slice(0, 12)}…).`
       );
     } catch (err) {
       setDrawerError(
-        err instanceof Error ? err.message : 'Unable to preview CC-318.pdf.'
+        err instanceof Error ? err.message : `Unable to preview ${doc.fileName}.`
       );
     }
   };
@@ -154,16 +194,40 @@ export const TaskModeDrawer: React.FC = () => {
     }
   };
 
+  const setStructuredFieldValue = (
+    field: StructuredResponseFieldSpec,
+    raw: string | boolean | string[]
+  ) => {
+    setStructuredResponse((prev) => ({
+      ...prev,
+      [field.key]: raw,
+    }));
+  };
+
+  const toggleMultiSelectOption = (fieldKey: string, optionValue: string) => {
+    setStructuredResponse((prev) => {
+      const current = Array.isArray(prev[fieldKey]) ? (prev[fieldKey] as string[]) : [];
+      const next = current.includes(optionValue)
+        ? current.filter((v) => v !== optionValue)
+        : [...current, optionValue];
+      return {
+        ...prev,
+        [fieldKey]: next,
+      };
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (isSubmitBusy) return;
     setSubmitting(true);
     setDrawerError(null);
     try {
       const res = await submitAttempt({
         attemptId: attempt.id,
         replyText,
-        selectedArtifactIds,
+        selectedArtifactIds: brief.requiresPdfDeliverable ? selectedArtifactIds : [],
+        structuredResponse,
         instructorReviewRequested,
       });
       if (!res.ok) {
@@ -186,6 +250,7 @@ export const TaskModeDrawer: React.FC = () => {
         setDrawerError(res.error ?? 'Unable to start a clean retry.');
       } else {
         setSelectedArtifactIds([]);
+        setStructuredResponse({});
         setReplyText('');
         setInstructorReviewRequested(false);
         setDrawerTab('brief');
@@ -193,6 +258,143 @@ export const TaskModeDrawer: React.FC = () => {
     } finally {
       setRetrying(false);
     }
+  };
+
+  const renderStructuredField = (field: StructuredResponseFieldSpec) => {
+    const inputId = `task-mode-field-${field.key}`;
+    const value = structuredResponse[field.key];
+
+    if (field.inputType === 'select') {
+      return (
+        <div key={field.key} className="space-y-1">
+          <label
+            htmlFor={inputId}
+            className="block text-[12px] font-semibold text-[#22292f]"
+          >
+            {field.label}
+            {field.required && <span className="ml-0.5 text-[#c93b2b]">*</span>}
+          </label>
+          <select
+            id={inputId}
+            data-testid={`task-mode.submit.field.${field.key}`}
+            value={typeof value === 'string' ? value : ''}
+            onChange={(e) => setStructuredFieldValue(field, e.target.value)}
+            className="h-[34px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[12.5px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
+          >
+            <option value="">-- Select an option --</option>
+            {(field.options ?? []).map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          {field.helpText && (
+            <p className="text-[11px] text-[#5c6873]">{field.helpText}</p>
+          )}
+        </div>
+      );
+    }
+
+    if (field.inputType === 'boolean') {
+      const stringVal =
+        typeof value === 'boolean' ? String(value) : typeof value === 'string' ? value : '';
+      return (
+        <div key={field.key} className="space-y-1">
+          <label
+            htmlFor={inputId}
+            className="block text-[12px] font-semibold text-[#22292f]"
+          >
+            {field.label}
+            {field.required && <span className="ml-0.5 text-[#c93b2b]">*</span>}
+          </label>
+          <select
+            id={inputId}
+            data-testid={`task-mode.submit.field.${field.key}`}
+            value={stringVal}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === 'true') setStructuredFieldValue(field, true);
+              else if (v === 'false') setStructuredFieldValue(field, false);
+              else setStructuredFieldValue(field, '');
+            }}
+            className="h-[34px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[12.5px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
+          >
+            <option value="">-- Select Yes or No --</option>
+            <option value="true">Yes</option>
+            <option value="false">No</option>
+          </select>
+          {field.helpText && (
+            <p className="text-[11px] text-[#5c6873]">{field.helpText}</p>
+          )}
+        </div>
+      );
+    }
+
+    if (field.inputType === 'multi-select') {
+      const selectedValues = Array.isArray(value) ? value : [];
+      return (
+        <fieldset
+          key={field.key}
+          data-testid={`task-mode.submit.field.${field.key}`}
+          className="space-y-1.5"
+        >
+          <legend className="text-[12px] font-semibold text-[#22292f]">
+            {field.label}
+            {field.required && <span className="ml-0.5 text-[#c93b2b]">*</span>}
+          </legend>
+          <div className="space-y-1 rounded-[4px] border border-[#dce1e6] bg-[#fafbfc] p-2.5">
+            {(field.options ?? []).map((opt) => {
+              const checked = selectedValues.includes(opt.value);
+              return (
+                <label
+                  key={opt.value}
+                  className="flex cursor-pointer items-center gap-2 text-[12px] text-[#22292f]"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid={`task-mode.submit.field.${field.key}.${opt.value}`}
+                    checked={checked}
+                    onChange={() => toggleMultiSelectOption(field.key, opt.value)}
+                    className="h-3.5 w-3.5 rounded border-[#cfd6dd] accent-[#2974a6]"
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              );
+            })}
+          </div>
+          {field.helpText && (
+            <p className="text-[11px] text-[#5c6873]">{field.helpText}</p>
+          )}
+        </fieldset>
+      );
+    }
+
+    return (
+      <div key={field.key} className="space-y-1">
+        <label
+          htmlFor={inputId}
+          className="block text-[12px] font-semibold text-[#22292f]"
+        >
+          {field.label}
+          {field.required && <span className="ml-0.5 text-[#c93b2b]">*</span>}
+        </label>
+        <input
+          id={inputId}
+          type={field.inputType === 'number' ? 'number' : 'text'}
+          step={field.inputType === 'number' ? '0.01' : undefined}
+          data-testid={`task-mode.submit.field.${field.key}`}
+          value={
+            typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+          }
+          onChange={(e) => setStructuredFieldValue(field, e.target.value)}
+          placeholder={field.placeholder ?? ''}
+          className="h-[34px] w-full rounded-[4px] border border-[#cfd7de] bg-white px-2.5 text-[12.5px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
+        />
+        {field.helpText && (
+          <p className="text-[11px] text-[#5c6873]">{field.helpText}</p>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -270,6 +472,17 @@ export const TaskModeDrawer: React.FC = () => {
           </div>
         )}
 
+        {attempt.priorAssistanceAtStart && (
+          <div
+            data-testid="task-mode.drawer.prior-assistance-banner"
+            className="mb-4 rounded-[4px] border border-[#d6e0e8] bg-[#f4f8fb] px-3 py-2 text-[11.5px] text-[#35536b]"
+          >
+            Prior attempt history for {attempt.taskId} includes hints or corrective feedback. Even
+            if this retry passes without hints, progress reporting distinguishes first-attempt
+            independent passes from later independent passes.
+          </div>
+        )}
+
         {drawerTab === 'brief' ? (
           <div className="space-y-5">
             {/* Client Request Card */}
@@ -294,53 +507,70 @@ export const TaskModeDrawer: React.FC = () => {
               </div>
             </section>
 
-            {/* Original Source Documents */}
+            {/* Attached Source Documents */}
             <section className="space-y-2.5">
               <h3 className="text-[11.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
                 Attached Source Documents
               </h3>
-              {brief.sourceArtifacts.map((doc) => (
-                <div
-                  key={doc.id}
-                  data-testid={`task-mode.source-doc.${doc.fileName}`}
-                  className="rounded-[4px] border border-[#dce1e6] bg-white p-3.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#2974a6]" />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#22292f]">{doc.fileName}</div>
-                        <div className="mt-0.5 text-[11.5px] text-[#5c6873]">
-                          {formatExactFileSize(doc.sizeBytes)} · SHA-256:{' '}
-                          <span className="font-mono">{doc.sha256.slice(0, 16)}</span>
+              {brief.sourceArtifacts.length === 0 ? (
+                <div className="rounded-[4px] border border-[#e2e7ec] bg-[#fafbfc] p-3 text-[12px] text-[#5c6873]">
+                  No external PDF attached to this brief. Inspect the seeded accounting records
+                  directly inside the Buildium sandbox screens.
+                </div>
+              ) : (
+                brief.sourceArtifacts.map((doc) => {
+                  const isPreviewing = previewDocId === doc.id && Boolean(previewUrl);
+                  return (
+                    <div
+                      key={doc.id}
+                      data-testid={`task-mode.source-doc.${doc.fileName}`}
+                      className="rounded-[4px] border border-[#dce1e6] bg-white p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#2974a6]" />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-[#22292f]">{doc.fileName}</span>
+                              <span className="rounded-[3px] border border-[#d6e0e8] bg-[#f4f8fb] px-1.5 py-0.5 text-[10px] font-medium text-[#35536b]">
+                                {doc.provenance === 'original-planning-kit'
+                                  ? 'Original planning kit PDF'
+                                  : 'Fictional training PDF'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11.5px] text-[#5c6873]">
+                              {formatExactFileSize(doc.sizeBytes)} · SHA-256:{' '}
+                              <span className="font-mono">{doc.sha256.slice(0, 16)}</span>
+                            </div>
+                            <p className="mt-1 text-[12px] text-[#4a5560]">{doc.description}</p>
+                          </div>
                         </div>
-                        <p className="mt-1 text-[12px] text-[#4a5560]">{doc.description}</p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid={`task-mode.source-doc.download.${doc.fileName}`}
+                          onClick={() => void handleDownloadSourceDoc(doc)}
+                          className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#2974a6] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#1f5e88]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Download {doc.fileName}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`task-mode.source-doc.preview.${doc.fileName}`}
+                          onClick={() => void handleTogglePreviewSourceDoc(doc)}
+                          className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#cfd7de] bg-white px-3 py-1.5 text-[12px] font-medium text-[#22292f] hover:bg-[#f4f6f8]"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-[#2974a6]" />
+                          <span>{isPreviewing ? 'Hide preview' : 'Inspect PDF'}</span>
+                        </button>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid={`task-mode.source-doc.download.${doc.fileName}`}
-                      onClick={() => void handleDownloadSourceInvoice()}
-                      className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#2974a6] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#1f5e88]"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Download {doc.fileName}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`task-mode.source-doc.preview.${doc.fileName}`}
-                      onClick={() => void handleTogglePreviewSourceInvoice()}
-                      className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#cfd7de] bg-white px-3 py-1.5 text-[12px] font-medium text-[#22292f] hover:bg-[#f4f6f8]"
-                    >
-                      <Eye className="h-3.5 w-3.5 text-[#2974a6]" />
-                      <span>{previewUrl ? 'Hide preview' : 'Inspect PDF'}</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+                  );
+                })
+              )}
 
               {sourceStatus && (
                 <div
@@ -354,7 +584,7 @@ export const TaskModeDrawer: React.FC = () => {
               {previewUrl && (
                 <div className="overflow-hidden rounded-[4px] border border-[#cfd7de] bg-[#f4f6f8]">
                   <iframe
-                    title="CC-318.pdf preview"
+                    title="Source PDF preview"
                     src={previewUrl}
                     className="h-[340px] w-full bg-white"
                   />
@@ -431,106 +661,167 @@ export const TaskModeDrawer: React.FC = () => {
         ) : (
           <div className="space-y-5">
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-              {/* Report PDF Deliverable Evidence */}
-              <section className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-[11.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
-                    Report PDF Deliverable Evidence
-                  </label>
-                  <div>
-                    <button
-                      type="button"
-                      disabled={uploadingPdf}
-                      data-testid="task-mode.submit.upload-pdf-btn"
-                      onClick={() => manualPdfInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 rounded-[3px] border border-[#cfd7de] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#2974a6] hover:bg-[#f2f7fb]"
+              {/* Structured Response Fields (for explain / clarify / review-only tasks) */}
+              {structuredFields.length > 0 && (
+                <section
+                  data-testid="task-mode.submit.structured-fields"
+                  className="space-y-3 rounded-[4px] border border-[#d6e0e8] bg-[#f8fafc] p-3.5"
+                >
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold tracking-wider text-[#14364d] uppercase">
+                    <ClipboardList className="h-3.5 w-3.5 text-[#2974a6]" />
+                    <span>Structured Accounting Findings</span>
+                  </div>
+                  <div className="space-y-3">
+                    {structuredFields.map((field) => renderStructuredField(field))}
+                  </div>
+                </section>
+              )}
+
+              {/* Payment Proposal Evidence Summary (for AP-04 review-before-payment workflow) */}
+              {brief.supportsPaymentProposal && (
+                <section
+                  data-testid="task-mode.submit.payment-proposal"
+                  className="space-y-2 rounded-[4px] border border-[#c7dce9] bg-[#f2f8fc] p-3.5"
+                >
+                  <div className="text-[11.5px] font-semibold tracking-wider text-[#1b5784] uppercase">
+                    Saved Payment Proposal Evidence (No Payment Released)
+                  </div>
+                  {attempt.paymentProposal ? (
+                    <div className="space-y-1.5 text-[12px] text-[#22292f]">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>
+                          {attempt.paymentProposal.items.length} bill
+                          {attempt.paymentProposal.items.length === 1 ? '' : 's'} queued for
+                          approval
+                        </span>
+                        <span>{formatCurrency(attempt.paymentProposal.totalAmount)}</span>
+                      </div>
+                      <div className="text-[11.5px] text-[#4a5560]">
+                        Bank account: {attempt.paymentProposal.bankAccountName}
+                      </div>
+                      <ul className="space-y-1 pt-1">
+                        {attempt.paymentProposal.items.map((item) => (
+                          <li
+                            key={`${item.billId}-${item.referenceNumber}`}
+                            className="flex items-center justify-between rounded-[3px] border border-[#dce8f2] bg-white px-2.5 py-1 text-[11.5px]"
+                          >
+                            <span>
+                              {item.referenceNumber} · {item.vendorName} ({item.payDate})
+                            </span>
+                            <span className="font-semibold">{formatCurrency(item.amount)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-[#35536b]">
+                      No payment proposal saved yet. Select the requested bill(s) on{' '}
+                      <strong>Pay Bills by Check</strong>, open <strong>Prepare payment</strong>,
+                      and click <strong>Save proposal for approval (no payment)</strong>.
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {/* Report PDF Deliverable Evidence (only for PDF-deliverable briefs) */}
+              {showPdfSection && (
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
+                      Report PDF Deliverable Evidence
+                    </label>
+                    <div>
+                      <button
+                        type="button"
+                        disabled={uploadingPdf}
+                        data-testid="task-mode.submit.upload-pdf-btn"
+                        onClick={() => manualPdfInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-[3px] border border-[#cfd7de] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#2974a6] hover:bg-[#f2f7fb]"
+                      >
+                        <Upload className="h-3 w-3" />
+                        <span>{uploadingPdf ? 'Saving...' : 'Upload PDF'}</span>
+                      </button>
+                      <input
+                        ref={manualPdfInputRef}
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        data-testid="task-mode.submit.upload-pdf-input"
+                        onChange={(e) => void handleUploadDeliverablePdf(e.target.files)}
+                        className="sr-only"
+                      />
+                    </div>
+                  </div>
+
+                  {attempt.generatedArtifacts.length === 0 ? (
+                    <div
+                      data-testid="task-mode.submit.no-artifacts"
+                      className="rounded-[4px] border border-dashed border-[#c7d2dc] bg-[#f8fafc] p-3 text-[12px] text-[#5c6873]"
                     >
-                      <Upload className="h-3 w-3" />
-                      <span>{uploadingPdf ? 'Saving...' : 'Upload PDF'}</span>
-                    </button>
-                    <input
-                      ref={manualPdfInputRef}
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      data-testid="task-mode.submit.upload-pdf-input"
-                      onChange={(e) => void handleUploadDeliverablePdf(e.target.files)}
-                      className="sr-only"
-                    />
-                  </div>
-                </div>
-
-                {attempt.generatedArtifacts.length === 0 ? (
-                  <div
-                    data-testid="task-mode.submit.no-artifacts"
-                    className="rounded-[4px] border border-dashed border-[#c7d2dc] bg-[#f8fafc] p-3 text-[12px] text-[#5c6873]"
-                  >
-                    No report PDF captured yet. Export a PDF from{' '}
-                    <strong>Reports → Unpaid bills by property</strong> (it will be captured here
-                    automatically), or upload a PDF manually.
-                  </div>
-                ) : (
-                  <ul
-                    data-testid="task-mode.submit.artifact-list"
-                    className="space-y-1.5"
-                  >
-                    {attempt.generatedArtifacts.map((art) => {
-                      const checked = selectedArtifactIds.includes(art.id);
-                      return (
-                        <li
-                          key={art.id}
-                          data-testid={`task-mode.submit.artifact.${art.id}`}
-                          className={`rounded-[4px] border p-2.5 text-[12px] ${
-                            checked
-                              ? 'border-[#7ec28d] bg-[#f4fbf6]'
-                              : 'border-[#dce1e6] bg-white'
-                          }`}
-                        >
-                          <label className="flex cursor-pointer items-start gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setSelectedArtifactIds((prev) =>
-                                  prev.includes(art.id)
-                                    ? prev.filter((id) => id !== art.id)
-                                    : [...prev, art.id]
-                                )
-                              }
-                              className="mt-0.5 h-4 w-4 rounded border-[#cfd6dd] accent-[#66b376]"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 font-medium text-[#22292f]">
-                                <Paperclip className="h-3.5 w-3.5 shrink-0 text-[#2974a6]" />
-                                <span className="truncate">{art.fileName}</span>
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-[#5c6873]">
-                                {art.reportName ? `${art.reportName} · ` : ''}
-                                {formatExactFileSize(art.sizeBytes)} · SHA-256{' '}
-                                <span className="font-mono">{art.sha256.slice(0, 12)}</span>
-                              </div>
-                              {art.reportFilters && art.reportFilters.length > 0 && (
-                                <div className="mt-0.5 text-[11px] text-[#46535f]">
-                                  {art.reportFilters
-                                    .map((f) => `${f.label}: ${f.value}`)
-                                    .join(' | ')}
+                      No report PDF captured yet. Export the required PDF from{' '}
+                      <strong>Reports</strong> (it will be captured here automatically), or upload
+                      a PDF manually.
+                    </div>
+                  ) : (
+                    <ul data-testid="task-mode.submit.artifact-list" className="space-y-1.5">
+                      {attempt.generatedArtifacts.map((art) => {
+                        const checked = selectedArtifactIds.includes(art.id);
+                        return (
+                          <li
+                            key={art.id}
+                            data-testid={`task-mode.submit.artifact.${art.id}`}
+                            className={`rounded-[4px] border p-2.5 text-[12px] ${
+                              checked
+                                ? 'border-[#7ec28d] bg-[#f4fbf6]'
+                                : 'border-[#dce1e6] bg-white'
+                            }`}
+                          >
+                            <label className="flex cursor-pointer items-start gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedArtifactIds((prev) =>
+                                    prev.includes(art.id)
+                                      ? prev.filter((id) => id !== art.id)
+                                      : [...prev, art.id]
+                                  )
+                                }
+                                className="mt-0.5 h-4 w-4 rounded border-[#cfd6dd] accent-[#66b376]"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 font-medium text-[#22292f]">
+                                  <Paperclip className="h-3.5 w-3.5 shrink-0 text-[#2974a6]" />
+                                  <span className="truncate">{art.fileName}</span>
                                 </div>
-                              )}
-                            </div>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+                                <div className="mt-0.5 text-[11px] text-[#5c6873]">
+                                  {art.reportName ? `${art.reportName} · ` : ''}
+                                  {formatExactFileSize(art.sizeBytes)} · SHA-256{' '}
+                                  <span className="font-mono">{art.sha256.slice(0, 12)}</span>
+                                </div>
+                                {art.reportFilters && art.reportFilters.length > 0 && (
+                                  <div className="mt-0.5 text-[11px] text-[#46535f]">
+                                    {art.reportFilters
+                                      .map((f) => `${f.label}: ${f.value}`)
+                                      .join(' | ')}
+                                  </div>
+                                )}
+                              </div>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
 
-              {/* Simulated Reply to Pam */}
+              {/* Optional Note to Pam */}
               <section className="space-y-1.5">
                 <label
                   htmlFor="task-mode-reply-input"
                   className="block text-[11.5px] font-semibold tracking-wider text-[#5c6873] uppercase"
                 >
-                  Simulated Reply to Pam
+                  Optional Note to Pam (Local Only)
                 </label>
                 <textarea
                   id="task-mode-reply-input"
@@ -538,7 +829,7 @@ export const TaskModeDrawer: React.FC = () => {
                   rows={3}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Summarize what you recorded and which report PDF is attached (stored locally only — no email is sent)..."
+                  placeholder="Optional summary or clarification note for Pam (stored locally only — prose is never auto-graded by keywords)..."
                   className="w-full rounded-[4px] border border-[#cfd7de] bg-white px-3 py-2 text-[12.5px] text-[#22292f] focus:border-[#2974a6] focus:outline-none"
                 />
                 <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[#4a5560]">
@@ -549,19 +840,22 @@ export const TaskModeDrawer: React.FC = () => {
                     onChange={(e) => setInstructorReviewRequested(e.target.checked)}
                     className="h-3.5 w-3.5 rounded border-[#cfd6dd] accent-[#2974a6]"
                   />
-                  <span>Flag for optional instructor review</span>
+                  <span>
+                    Request instructor review (records status as Instructor review required; never
+                    auto-approved)
+                  </span>
                 </label>
               </section>
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={isSubmitBusy}
                   data-testid="task-mode.submit.action.grade"
                   className="inline-flex h-[36px] items-center gap-1.5 rounded-[4px] bg-[#66b376] px-4 text-[13px] font-semibold text-white hover:bg-[#55a265] disabled:opacity-60"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>{submitting ? 'Grading...' : 'Submit for Grading'}</span>
+                  <span>{isSubmitBusy ? 'Grading...' : 'Submit for Grading'}</span>
                 </button>
 
                 <button
@@ -590,7 +884,9 @@ export const TaskModeDrawer: React.FC = () => {
                       ? 'border-[#a9dbb6] bg-[#eef9f0] text-[#1f6b35]'
                       : latestSubmission.outcome === 'completed_with_help'
                         ? 'border-[#b5d4ea] bg-[#edf5fc] text-[#1b5784]'
-                        : 'border-[#e8b4af] bg-[#fdeeed] text-[#9b2c20]'
+                        : latestSubmission.outcome === 'instructor_review_required'
+                          ? 'border-[#c4c2ea] bg-[#eef0fc] text-[#3a368a]'
+                          : 'border-[#e8b4af] bg-[#fdeeed] text-[#9b2c20]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -602,7 +898,9 @@ export const TaskModeDrawer: React.FC = () => {
                         ? 'Passed Independently'
                         : latestSubmission.outcome === 'completed_with_help'
                           ? 'Completed with Help'
-                          : 'Retry Needed'}
+                          : latestSubmission.outcome === 'instructor_review_required'
+                            ? 'Instructor Review Required'
+                            : 'Retry Needed'}
                     </span>
                     <span className="text-[11px] font-medium">
                       {latestSubmission.checks.filter((c) => c.passed).length}/
@@ -614,10 +912,7 @@ export const TaskModeDrawer: React.FC = () => {
                   </p>
                 </div>
 
-                <ul
-                  data-testid="task-mode.grading-results.checks"
-                  className="space-y-1.5"
-                >
+                <ul data-testid="task-mode.grading-results.checks" className="space-y-1.5">
                   {latestSubmission.checks.map((chk) => (
                     <li
                       key={chk.id}

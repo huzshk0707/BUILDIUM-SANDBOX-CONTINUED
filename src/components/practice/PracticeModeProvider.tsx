@@ -5,7 +5,10 @@ import { usePracticeValidator } from '../../hooks/usePracticeValidator';
 import { usePracticeStore } from '../../store/usePracticeStore';
 import { useAppStore } from '../../store/useAppStore';
 import { useTaskModeStore } from '../../store/useTaskModeStore';
-import { registerReportExportListener } from '../../utils/reportExport';
+import {
+  registerReportExportContextProvider,
+  registerReportExportListener,
+} from '../../utils/reportExport';
 import { isRouteAllowedForLesson } from '../../utils/practiceValidator';
 import { PracticeModeBar } from './PracticeModeBar';
 import { LessonCatalogModal } from './LessonCatalogModal';
@@ -26,11 +29,21 @@ export const PracticeModeProvider: React.FC<PracticeModeProviderProps> = ({ chil
   usePracticeValidator();
 
   useEffect(() => {
-    return registerReportExportListener(async (payload) => {
+    const unregisterCtx = registerReportExportContextProvider(() => {
+      const appState = useAppStore.getState();
+      const taskState = useTaskModeStore.getState();
+      return {
+        environmentId: appState.activeEnvironmentId,
+        environmentSwitchToken: appState.environmentSwitchToken,
+        activeAttemptId: taskState.activeAttemptId,
+      };
+    });
+
+    const unregisterListener = registerReportExportListener(async (payload) => {
       if (payload.format !== 'pdf-portrait' && payload.format !== 'pdf-landscape') {
         return;
       }
-      const envId = useAppStore.getState().activeEnvironmentId;
+      const envId = payload.startContext?.environmentId ?? useAppStore.getState().activeEnvironmentId;
       if (!envId.startsWith('task-attempt:')) {
         return;
       }
@@ -41,8 +54,17 @@ export const PracticeModeProvider: React.FC<PracticeModeProviderProps> = ({ chil
         bytes: payload.bytes,
         reportName: payload.spec.reportName,
         reportFilters: payload.spec.filters,
+        generatedAt: payload.spec.generatedAt,
+        expectedAttemptId: payload.startContext?.activeAttemptId ?? undefined,
+        expectedNamespace: payload.startContext?.environmentId,
+        expectedEnvironmentSwitchToken: payload.startContext?.environmentSwitchToken,
       });
     });
+
+    return () => {
+      unregisterCtx();
+      unregisterListener();
+    };
   }, []);
 
   const handleStartLesson = useCallback(

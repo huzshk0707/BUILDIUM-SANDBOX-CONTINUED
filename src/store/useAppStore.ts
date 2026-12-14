@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import { createSeedSnapshot, DEFAULT_REPORT_SETTINGS } from '../data/seed';
+import { emitTaskActionEvidence } from '../taskMode/engine/actionEvidenceBus';
 import type {
   Applicant,
   BankAccount,
@@ -567,14 +568,22 @@ export const useAppStore = create<AppStoreState>()(
           };
         }),
 
-      addLedgerEntry: (leaseId, transaction) =>
+      addLedgerEntry: (leaseId, transaction) => {
+        const envId = get().activeEnvironmentId;
         set((state) => ({
           leases: state.leases.map((lease) =>
             lease.id === leaseId
               ? { ...lease, ledgerEntries: [...lease.ledgerEntries, transaction] }
               : lease
           ),
-        })),
+        }));
+        emitTaskActionEvidence({
+          actionType: transaction.type === 'charge' ? 'enter-charge' : 'receive-payment',
+          summary: `${transaction.type === 'charge' ? 'Entered charge' : 'Posted payment'} ($${Math.abs(transaction.amount).toFixed(2)}) on lease ${leaseId}`,
+          entityIds: [leaseId, transaction.id],
+          environmentId: envId,
+        });
+      },
 
       receiveTenantPayment: (input) => {
         const state = get();
@@ -605,6 +614,12 @@ export const useAppStore = create<AppStoreState>()(
                 },
               ],
         }));
+        emitTaskActionEvidence({
+          actionType: 'receive-payment',
+          summary: `Recorded ${input.paymentMethod} receipt ($${Math.abs(tx.amount).toFixed(2)}) on lease ${input.leaseId}`,
+          entityIds: [input.leaseId, tx.id],
+          environmentId: state.activeEnvironmentId,
+        });
         return { ok: true, transaction: tx };
       },
 
@@ -613,7 +628,9 @@ export const useAppStore = create<AppStoreState>()(
           undepositedPayments: [...state.undepositedPayments, payment],
         })),
 
-      addBankDeposit: (deposit, bankTransaction, removedPaymentIds) =>
+      addBankDeposit: (deposit, bankTransaction, removedPaymentIds) => {
+        const envId = get().activeEnvironmentId;
+        let didAdd = false;
         set((state) => {
           // Guard against duplicate depositing of already-removed undeposited payments
           const currentlyUndeposited = new Set(state.undepositedPayments.map((p) => p.id));
@@ -621,14 +638,35 @@ export const useAppStore = create<AppStoreState>()(
           if (removedPaymentIds.length > 0 && actuallyRemoved.length === 0) {
             return state;
           }
+          didAdd = true;
+          const depositedIdSet = new Set(actuallyRemoved);
           return {
             bankDeposits: [...state.bankDeposits, deposit],
             bankTransactions: [...state.bankTransactions, bankTransaction],
             undepositedPayments: state.undepositedPayments.filter(
-              (p) => !actuallyRemoved.includes(p.id)
+              (p) => !depositedIdSet.has(p.id)
             ),
+            leases: state.leases.map((lease) => {
+              const hasMatch = lease.ledgerEntries.some((entry) => depositedIdSet.has(entry.id));
+              if (!hasMatch) return lease;
+              return {
+                ...lease,
+                ledgerEntries: lease.ledgerEntries.map((entry) =>
+                  depositedIdSet.has(entry.id) ? { ...entry, depositId: deposit.id } : entry
+                ),
+              };
+            }),
           };
-        }),
+        });
+        if (didAdd) {
+          emitTaskActionEvidence({
+            actionType: 'record-deposit',
+            summary: `Recorded deposit ${deposit.id} ($${deposit.totalAmount.toFixed(2)}) in ${deposit.bankAccountId}`,
+            entityIds: [deposit.id, ...deposit.paymentTransactionIds],
+            environmentId: envId,
+          });
+        }
+      },
 
       updateBankDeposit: (depositId, patch) =>
         set((state) => ({
@@ -648,7 +686,8 @@ export const useAppStore = create<AppStoreState>()(
           ),
         })),
 
-      deleteBankDeposit: (depositId, restorePayments) =>
+      deleteBankDeposit: (depositId, restorePayments) => {
+        const envId = get().activeEnvironmentId;
         set((state) => {
           const existingIds = new Set(state.undepositedPayments.map((p) => p.id));
           const toRestore = restorePayments.filter((p) => !existingIds.has(p.id));
@@ -658,13 +697,38 @@ export const useAppStore = create<AppStoreState>()(
               (tx) => tx.linkedDepositId !== depositId
             ),
             undepositedPayments: [...state.undepositedPayments, ...toRestore],
+            leases: state.leases.map((lease) => {
+              const hasLinked = lease.ledgerEntries.some((entry) => entry.depositId === depositId);
+              if (!hasLinked) return lease;
+              return {
+                ...lease,
+                ledgerEntries: lease.ledgerEntries.map((entry) =>
+                  entry.depositId === depositId ? { ...entry, depositId: null } : entry
+                ),
+              };
+            }),
           };
-        }),
+        });
+        emitTaskActionEvidence({
+          actionType: 'delete-deposit',
+          summary: `Deleted deposit ${depositId}`,
+          entityIds: [depositId],
+          environmentId: envId,
+        });
+      },
 
-      addVendorBill: (bill) =>
+      addVendorBill: (bill) => {
+        const envId = get().activeEnvironmentId;
         set((state) => ({
           vendorBills: [...state.vendorBills, bill],
-        })),
+        }));
+        emitTaskActionEvidence({
+          actionType: 'record-bill',
+          summary: `Recorded vendor bill ${bill.referenceNumber || bill.id} ($${bill.totalAmount.toFixed(2)})`,
+          entityIds: [bill.id],
+          environmentId: envId,
+        });
+      },
 
       addBillAttachments: (billId, attachments, guard) => {
         const state = get();
@@ -884,6 +948,17 @@ export const useAppStore = create<AppStoreState>()(
             vendorBills: prev.vendorBills.map((b) => updatedBillsMap.get(b.id) ?? b),
             bankTransactions: [...prev.bankTransactions, ...createdTransactions],
           }));
+          emitTaskActionEvidence({
+            actionType: 'pay-bill',
+            summary: `Issued check payment(s) for ${Array.from(updatedBillsMap.values())
+              .map((b) => b.referenceNumber || b.id)
+              .join(', ')}`,
+            entityIds: [
+              ...Array.from(updatedBillsMap.keys()),
+              ...createdTransactions.map((t) => t.id),
+            ],
+            environmentId: state.activeEnvironmentId,
+          });
         }
 
         return {
@@ -938,10 +1013,18 @@ export const useAppStore = create<AppStoreState>()(
           propertyGroups: state.propertyGroups.filter((g) => g.id !== groupId),
         })),
 
-      createBatchedReport: (item) =>
+      createBatchedReport: (item) => {
+        const envId = get().activeEnvironmentId;
         set((state) => ({
           batchedReports: [item, ...state.batchedReports],
-        })),
+        }));
+        emitTaskActionEvidence({
+          actionType: 'create-batched-report',
+          summary: `Created batched report ${item.id}`,
+          entityIds: [item.id],
+          environmentId: envId,
+        });
+      },
 
       shareBatchedReport: (batchId, ownerIds, sharedTimestamp, ownerArtifacts) => {
         const state = get();
@@ -1048,6 +1131,12 @@ export const useAppStore = create<AppStoreState>()(
             ),
             sharedOwnerFiles: [...createdFiles, ...prev.sharedOwnerFiles],
           }));
+          emitTaskActionEvidence({
+            actionType: 'share-owner-report',
+            summary: `Shared batched report ${batchId} with owner(s) ${acceptedOwnerIds.join(', ')}`,
+            entityIds: [batchId, ...acceptedOwnerIds],
+            environmentId: state.activeEnvironmentId,
+          });
         }
 
         return createdFiles;

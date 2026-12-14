@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useTaskModeStore } from '../../store/useTaskModeStore';
 import { formatCurrency } from '../../utils/formatters';
 import { formatSandboxToday, isBillOverdue } from '../../utils/accounting';
 import {
@@ -34,15 +35,17 @@ interface BillPaymentDraft {
 
 export const PayBillsByCheckPage: React.FC = () => {
   const navigate = useNavigate();
+  const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
   const properties = useAppStore((s) => s.properties);
   const vendors = useAppStore((s) => s.vendors);
   const vendorBills = useAppStore((s) => s.vendorBills);
   const bankAccounts = useAppStore((s) => s.bankAccounts);
   const payBillsByCheck = useAppStore((s) => s.payBillsByCheck);
   const setBankToastMessage = useAppStore((s) => s.setBankToastMessage);
+  const isTaskMode = activeEnvironmentId.startsWith('task-attempt:');
 
   const [propertyFilter, setPropertyFilter] = useState<string>(() =>
-    properties.some((p) => p.id === 'prop-sample') ? 'prop-sample' : 'all'
+    isTaskMode ? 'all' : properties.some((p) => p.id === 'prop-sample') ? 'prop-sample' : 'all'
   );
   const [vendorFilter, setVendorFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Overdue' | 'Due' | 'Partially paid'>(
@@ -297,6 +300,58 @@ export const PayBillsByCheckPage: React.FC = () => {
     }
     setQueueForPrinting(false);
     setPrepareModalOpen(true);
+  };
+
+  const savePaymentProposal = () => {
+    setModalError(null);
+    if (selectedBills.length === 0) {
+      setModalError('Select at least one unpaid bill to save a payment proposal.');
+      return;
+    }
+    if (hasValidationErrors) {
+      setModalError(Object.values(validationErrors)[0]);
+      return;
+    }
+
+    const items = selectedBills.map((bill) => {
+      const remaining = getBillRemainingBalance(bill);
+      const draft = getDraft(bill.id, remaining);
+      const parsed = roundCurrency(parseAmount(draft.amount));
+      const vendor = vendors.find((v) => v.id === bill.vendorId);
+      const rowKey = consolidateByVendor
+        ? `${bill.vendorId}__${draft.bankAccountId}__${draft.payDate.trim() || formatSandboxToday()}`
+        : bill.id;
+      return {
+        billId: bill.id,
+        referenceNumber: bill.referenceNumber || bill.id,
+        vendorId: bill.vendorId,
+        vendorName: vendor?.name ?? 'Vendor',
+        bankAccountId: draft.bankAccountId || primaryBankAccountId,
+        payDate: draft.payDate.trim() || formatSandboxToday(),
+        amount: parsed,
+        memo:
+          memoOverrides[rowKey]?.trim() ||
+          `Proposed payment: ${bill.referenceNumber || bill.id}`,
+      };
+    });
+
+    const res = useTaskModeStore.getState().capturePaymentProposalEvidence({
+      bankAccountId: primaryBankAccountId,
+      bankAccountName: primaryBankAccountName,
+      consolidateByVendor,
+      totalAmount: totalPayment,
+      items,
+    });
+
+    if (!res.ok) {
+      setModalError(res.error ?? 'Unable to save payment proposal for this attempt.');
+      return;
+    }
+
+    setBankToastMessage(
+      `Saved payment proposal of ${formatCurrency(totalPayment)} for approval (${items.length} bill${items.length === 1 ? '' : 's'}, no payment issued).`
+    );
+    setPrepareModalOpen(false);
   };
 
   const executePayment = (startAnother: boolean) => {
@@ -1103,6 +1158,16 @@ export const PayBillsByCheckPage: React.FC = () => {
               >
                 Confirm and start another
               </button>
+              {isTaskMode && (
+                <button
+                  type="button"
+                  data-testid="accounting.pay-bills.prepare-modal.save-proposal"
+                  onClick={savePaymentProposal}
+                  className="h-[36px] rounded-[4px] border border-[#2974a6] bg-[#edf5fc] px-4 text-[13px] font-semibold text-[#1b5784] hover:bg-[#dff0fb]"
+                >
+                  Save proposal for approval (no payment)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPrepareModalOpen(false)}
