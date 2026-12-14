@@ -9,8 +9,8 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
-import { downloadBinaryFile, generatePdfBytes } from '../../utils/pdfZipGenerator';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const BalanceSheetReportPage: React.FC = () => {
   const properties = useAppStore((s) => s.properties);
@@ -47,37 +47,29 @@ export const BalanceSheetReportPage: React.FC = () => {
 
   const handleExport = (format: ReportExportFormat) => {
     if (!result) return;
-    const headers = ['Section', 'Account', 'Amount'];
-    const rows = [
-      ...result.assets.map((a) => ['Assets', a.label, a.amount.toFixed(2)]),
-      ['Assets', 'Total Assets', result.totalAssets.toFixed(2)],
-      ...result.liabilities.map((l) => ['Liabilities', l.label, l.amount.toFixed(2)]),
-      ['Liabilities', 'Total Liabilities', result.totalLiabilities.toFixed(2)],
-      ...result.equity.map((e) => ['Equity', e.label, e.amount.toFixed(2)]),
-      ['Equity', 'Total Equity', result.totalEquity.toFixed(2)],
-      ['Summary', 'Total Liabilities & Equity', result.totalLiabilitiesAndEquity.toFixed(2)],
-    ];
-
-    if (format === 'csv') {
-      downloadCsvReport(`balance-sheet-${basis.toLowerCase()}.csv`, headers, rows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport(
-        `balance-sheet-${basis.toLowerCase()}.xlsx`,
-        `Balance Sheet (${basis})`,
-        headers,
-        rows
-      );
-    } else {
-      const pdfBytes = generatePdfBytes([
-        {
-          title: `Balance sheet (${basis} basis)`,
-          subtitle: `${result.propertyLabel} | As of ${result.asOfDate}`,
-          headerCompany: reportSettings.accountName || 'Buildium Training Sandbox',
-          lines: rows.map(([sec, acct, val]) => `${sec} - ${acct}: $${val}`),
-        },
-      ]);
-      downloadBinaryFile(pdfBytes, `balance-sheet-${basis.toLowerCase()}.pdf`, 'application/pdf');
-    }
+    void exportFinancialReport(format, {
+      fileBaseName: `balance-sheet-${basis.toLowerCase()}`,
+      reportName: `Balance sheet (${basis} basis)`,
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: result.propertyLabel },
+        { label: 'As Of Date', value: result.asOfDate },
+        { label: 'Accounting Basis', value: basis },
+      ],
+      reportMessage,
+      headers: ['Section', 'Account', 'Amount'],
+      rows: [
+        ...result.assets.map((a) => ['Assets', a.label, a.amount.toFixed(2)]),
+        ['Assets', 'Total Assets', result.totalAssets.toFixed(2)],
+        ...result.liabilities.map((l) => ['Liabilities', l.label, l.amount.toFixed(2)]),
+        ['Liabilities', 'Total Liabilities', result.totalLiabilities.toFixed(2)],
+        ...result.equity.map((e) => ['Equity', e.label, e.amount.toFixed(2)]),
+        ['Equity', 'Total Equity', result.totalEquity.toFixed(2)],
+      ],
+      totalsRows: [
+        ['Summary', 'Total Liabilities & Equity', result.totalLiabilitiesAndEquity.toFixed(2)],
+      ],
+    });
   };
 
   return (

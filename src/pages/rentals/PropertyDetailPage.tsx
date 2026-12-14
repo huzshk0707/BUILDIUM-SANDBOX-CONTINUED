@@ -23,6 +23,10 @@ import {
   deleteArtifactBytes,
   loadAndVerifyArtifactBytes,
 } from '../../utils/documentBlobStore';
+import {
+  captureAsyncAccessContext,
+  isAsyncAccessContextValid,
+} from '../../utils/roleIsolation';
 import { downloadBinaryFile } from '../../utils/pdfZipGenerator';
 
 export const PropertyDetailPage: React.FC = () => {
@@ -253,13 +257,20 @@ export const PropertyDetailPage: React.FC = () => {
       );
       return;
     }
-    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
       file.title ?? file.fileName,
-      capturedEnvId
+      capturedContext.environmentId
     );
+    const latest = useAppStore.getState();
+    if (
+      !isAsyncAccessContextValid(capturedContext, latest) ||
+      !latest.propertyFiles.some((f) => f.id === file.id)
+    ) {
+      return;
+    }
     if (!verified.ok) {
       setFileError(verified.error);
       return;
@@ -280,11 +291,20 @@ export const PropertyDetailPage: React.FC = () => {
       );
       return;
     }
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
-      file.title ?? file.fileName
+      file.title ?? file.fileName,
+      capturedContext.environmentId
     );
+    const latest = useAppStore.getState();
+    if (
+      !isAsyncAccessContextValid(capturedContext, latest) ||
+      !latest.propertyFiles.some((f) => f.id === file.id)
+    ) {
+      return;
+    }
     if (!verified.ok) {
       setFileError(verified.error);
       return;
@@ -303,9 +323,10 @@ export const PropertyDetailPage: React.FC = () => {
 
   const handleDeletePropertyFile = async (file: PropertyFile) => {
     setFileError(null);
+    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
     deletePropertyFile(file.id);
     if (file.artifactId) {
-      await deleteArtifactBytes(file.artifactId);
+      await deleteArtifactBytes(file.artifactId, capturedEnvId);
     }
     setFileNotice(`Deleted "${file.title ?? file.fileName}" from local storage.`);
   };

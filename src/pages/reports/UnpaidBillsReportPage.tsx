@@ -14,7 +14,8 @@ import {
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { ExportReportDialog } from '../../components/domain/reports/ExportReportDialog';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
+import { exportFinancialReport, type FinancialReportExportSpec } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 const AS_OF_OPTIONS = [
   'Choose an option',
@@ -52,6 +53,7 @@ export const UnpaidBillsReportPage: React.FC = () => {
   const deletePropertyGroup = useAppStore((s) => s.deletePropertyGroup);
   const vendors = useAppStore((s) => s.vendors);
   const vendorBills = useAppStore((s) => s.vendorBills);
+  const reportSettings = useAppStore((s) => s.reportSettings);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [selectedVendorIds, setSelectedVendorIds] = useState<string[]>(['vnd-sample']);
@@ -115,6 +117,68 @@ export const UnpaidBillsReportPage: React.FC = () => {
 
   const hasResults = Boolean(hasRun && result && result.rows.length > 0);
 
+  const buildExportSpec = (): FinancialReportExportSpec | null => {
+    if (!result || result.rows.length === 0) return null;
+    const vendorLabel =
+      selectedVendorIds.length === 0
+        ? 'All vendors'
+        : selectedVendorIds
+            .map((id) => vendors.find((v) => v.id === id)?.name ?? id)
+            .join(', ');
+    return {
+      fileBaseName: 'unpaid-bills-by-property',
+      reportName: 'Unpaid bills by property',
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: propertyLabel },
+        { label: 'Vendors', value: vendorLabel },
+        { label: 'As Of Date', value: asOfDate },
+      ],
+      reportMessage,
+      headers: [
+        'Property',
+        'Date',
+        'Vendor',
+        'Ref No',
+        'Description',
+        'Due Date',
+        'Total',
+        'Current',
+        '1-30 Days',
+        '31-60 Days',
+        'Over 60',
+      ],
+      rows: result.rows.map((r) => [
+        r.propertyName,
+        r.date,
+        r.vendorName,
+        r.refNo,
+        r.description,
+        r.dueDate,
+        r.total.toFixed(2),
+        r.current.toFixed(2),
+        r.days1To30.toFixed(2),
+        r.days31To60.toFixed(2),
+        r.over60.toFixed(2),
+      ]),
+      totalsRows: [
+        [
+          'Grand Total',
+          '',
+          '',
+          '',
+          '',
+          '',
+          result.grandTotal.total.toFixed(2),
+          result.grandTotal.current.toFixed(2),
+          result.grandTotal.days1To30.toFixed(2),
+          result.grandTotal.days31To60.toFixed(2),
+          result.grandTotal.over60.toFixed(2),
+        ],
+      ],
+    };
+  };
+
   const handleExport = (format: ReportExportFormat) => {
     if (format === 'pdf-portrait' || format === 'pdf-landscape') {
       const next = new URLSearchParams(searchParams);
@@ -123,45 +187,9 @@ export const UnpaidBillsReportPage: React.FC = () => {
       setSearchParams(next);
       return;
     }
-    if (!result || result.rows.length === 0) return;
-
-    const headers = [
-      'Property',
-      'Date',
-      'Vendor',
-      'Ref No',
-      'Description',
-      'Due Date',
-      'Total',
-      'Current',
-      '1-30 Days',
-      '31-60 Days',
-      'Over 60 Days',
-    ];
-    const dataRows = result.rows.map((r) => [
-      r.propertyName,
-      r.date,
-      r.vendorName,
-      r.refNo,
-      r.description,
-      r.dueDate,
-      r.total.toFixed(2),
-      r.current.toFixed(2),
-      r.days1To30.toFixed(2),
-      r.days31To60.toFixed(2),
-      r.over60.toFixed(2),
-    ]);
-
-    if (format === 'csv') {
-      downloadCsvReport('unpaid-bills-by-property.csv', headers, dataRows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport(
-        'unpaid-bills-by-property.xlsx',
-        'Unpaid Bills by Property',
-        headers,
-        dataRows
-      );
-    }
+    const spec = buildExportSpec();
+    if (!spec) return;
+    void exportFinancialReport(format, spec);
   };
 
   const closeExportDialog = () => {
@@ -962,6 +990,14 @@ export const UnpaidBillsReportPage: React.FC = () => {
           searchParams.get('orientation') === 'landscape' ? 'Landscape' : 'Portrait'
         }
         onClose={closeExportDialog}
+        onDownloadPdf={(orient) => {
+          const spec = buildExportSpec();
+          if (!spec) return;
+          void exportFinancialReport(
+            orient === 'Landscape' ? 'pdf-landscape' : 'pdf-portrait',
+            spec
+          );
+        }}
         previewProps={{
           propertyName: propertyLabel,
           asOfDate,

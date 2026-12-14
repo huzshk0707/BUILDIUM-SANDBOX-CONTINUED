@@ -7,7 +7,8 @@ import { StatusBadge } from '../../components/primitives/StatusBadge';
 import { DataTable, type TableColumn } from '../../components/primitives/DataTable';
 import { useAppStore } from '../../store/useAppStore';
 import type { TaskStatus, TaskType } from '../../types/domain';
-import { downloadCsvReport } from '../../utils/reportExport';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 import { formatMatchCount } from '../../utils/formatters';
 import {
   computeOpenTasksReport,
@@ -126,36 +127,65 @@ export const OpenTasksReportPage: React.FC = () => {
     );
   }, [appliedFilters.propertyIds, properties]);
 
+  const buildOpenTasksExportSpec = () => ({
+    fileBaseName: 'open-tasks-report',
+    reportName: 'Open tasks',
+    companyHeader: resolveHeaderCompany(reportSettings),
+    filters: [
+      { label: 'Property', value: selectedPropertyLabel },
+      {
+        label: 'Date range',
+        value: `${appliedFilters.fromDate || 'Any'} to ${appliedFilters.toDate || 'Any'}`,
+      },
+      { label: 'Task status', value: appliedFilters.statuses.join(', ') },
+      {
+        label: 'Category',
+        value: appliedFilters.categories.length > 0 ? appliedFilters.categories.join(', ') : 'All',
+      },
+      {
+        label: 'Type',
+        value: appliedFilters.taskTypes.length > 0 ? appliedFilters.taskTypes.join(', ') : 'All',
+      },
+      { label: 'Project filter', value: appliedFilters.isPartOfProject },
+    ],
+    reportMessage: reportMessage.trim() || undefined,
+    headers: [
+      'Property',
+      'Unit',
+      'Task',
+      'Type',
+      'Category',
+      'Status',
+      'Assigned To',
+      'Vendor',
+      'Project',
+      'Created',
+      'Due Date',
+    ],
+    rows: rows.map((r) => [
+      r.propertyName,
+      r.unitLabel,
+      r.subject,
+      r.taskType,
+      r.category,
+      r.status,
+      r.assigneeName,
+      r.vendorDisplay,
+      r.projectNames.join(', '),
+      r.createdDate,
+      r.dueDate ?? '',
+    ]),
+    totalsRows: [
+      ['Total open tasks', String(rows.length), '', '', '', '', '', '', '', '', ''],
+    ],
+  });
+
   const handleExportCsv = () => {
-    downloadCsvReport(
-      'open-tasks-report.csv',
-      [
-        'PROPERTY',
-        'UNIT',
-        'TASK',
-        'TYPE',
-        'CATEGORY',
-        'STATUS',
-        'ASSIGNED TO',
-        'VENDOR',
-        'PROJECT',
-        'CREATED DATE',
-        'DUE DATE',
-      ],
-      rows.map((r) => [
-        r.propertyName,
-        r.unitLabel,
-        r.subject,
-        r.taskType,
-        r.category,
-        r.status,
-        r.assigneeName,
-        r.vendorDisplay,
-        r.projectNames.join(', '),
-        r.createdDate,
-        r.dueDate ?? '',
-      ])
-    );
+    void exportFinancialReport('csv', buildOpenTasksExportSpec());
+  };
+
+  const handleExportPdf = () => {
+    void exportFinancialReport('pdf-landscape', buildOpenTasksExportSpec());
   };
 
   const columns = useMemo<TableColumn<OpenTasksReportRow>[]>(
@@ -265,10 +295,10 @@ export const OpenTasksReportPage: React.FC = () => {
             <Button
               variant="secondary"
               data-testid="reports.openTasks.printPdf"
-              onClick={() => window.print()}
+              onClick={handleExportPdf}
             >
               <FileText className="mr-1.5 h-3.5 w-3.5" />
-              Print / PDF
+              Export PDF
             </Button>
           </div>
         }

@@ -103,6 +103,8 @@ export interface ArtifactStorageTestHooks {
   failClearMessage: string | null;
   /** Optional artificial delay (ms) during saveArtifactBytes to test mid-flight environment switches. */
   writeDelayMs: number;
+  /** Optional artificial delay (ms) during loadArtifactBytes to test mid-flight role/environment switches. */
+  readDelayMs: number;
   /** Optional artificial delay (ms) during clearArtifactNamespace to test concurrent reset races. */
   clearDelayMs: number;
 }
@@ -112,6 +114,7 @@ const testHooks: ArtifactStorageTestHooks = {
   failWriteIdMatch: null,
   failClearMessage: null,
   writeDelayMs: 0,
+  readDelayMs: 0,
   clearDelayMs: 0,
 };
 
@@ -123,6 +126,7 @@ export function setArtifactStorageTestHooks(
     testHooks.failWriteIdMatch = null;
     testHooks.failClearMessage = null;
     testHooks.writeDelayMs = 0;
+    testHooks.readDelayMs = 0;
     testHooks.clearDelayMs = 0;
     return;
   }
@@ -137,6 +141,9 @@ export function setArtifactStorageTestHooks(
   }
   if ('writeDelayMs' in patch) {
     testHooks.writeDelayMs = Math.max(0, patch.writeDelayMs ?? 0);
+  }
+  if ('readDelayMs' in patch) {
+    testHooks.readDelayMs = Math.max(0, patch.readDelayMs ?? 0);
   }
   if ('clearDelayMs' in patch) {
     testHooks.clearDelayMs = Math.max(0, patch.clearDelayMs ?? 0);
@@ -254,6 +261,9 @@ export async function loadArtifactBytes(
   namespace: string = activeNamespace
 ): Promise<Uint8Array | null> {
   const targetNamespace = normalizeNamespace(namespace);
+  if (testHooks.readDelayMs > 0) {
+    await sleep(testHooks.readDelayMs);
+  }
   const storageKey = resolveNamespacedArtifactKey(artifactId, targetNamespace);
   if (!hasIndexedDb()) {
     const cached = memoryStore.get(storageKey);

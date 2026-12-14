@@ -14,12 +14,15 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
+  captureAsyncAccessContext,
   computeResidentBalanceSummary,
   getResidentPaymentHistory,
+  getResidentVisibleAnnouncements,
   getResidentVisibleCalendarEvents,
   getResidentVisibleFiles,
   getResidentVisibleRequests,
   resolveAuthorizedResident,
+  revalidateResidentDocumentAfterAwait,
 } from '../../utils/roleIsolation';
 import { formatCurrency } from '../../utils/formatters';
 import { loadAndVerifyArtifactBytes } from '../../utils/documentBlobStore';
@@ -77,19 +80,37 @@ export const ResidentCenterPage: React.FC = () => {
     [resident, calendarEvents, leases]
   );
 
+  const visibleAnnouncements = useMemo(
+    () =>
+      resident ? getResidentVisibleAnnouncements(announcements, leases, resident.id) : [],
+    [resident, announcements, leases]
+  );
+
   const handleDownloadDocument = async (file: PropertyFile) => {
     setDownloadError(null);
     if (file.isMetadataOnlySnapshot || !file.artifactId) {
       setDownloadError('This document has no stored binary bytes available for download.');
       return;
     }
-    const envId = useAppStore.getState().activeEnvironmentId;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
       file.title || file.fileName,
-      envId
+      capturedContext.environmentId
     );
+
+    // Revalidate role, active resident identity, environment, token, and current file authorization AFTER await
+    const recheck = revalidateResidentDocumentAfterAwait(
+      capturedContext,
+      useAppStore.getState(),
+      file.id
+    );
+    if (!recheck.ok) {
+      setDownloadError(recheck.reason);
+      return;
+    }
+
     if (!verified.ok) {
       setDownloadError(verified.error);
       return;
@@ -295,6 +316,20 @@ export const ResidentCenterPage: React.FC = () => {
           </p>
         </div>
 
+        {!balanceSummary.hasActiveLease && (
+          <div
+            data-testid="resident-center.audience-safeguard"
+            className="flex items-start gap-2 rounded-[4px] border border-[#cde0ee] bg-[#f3f8fc] px-4 py-2.5 text-[12px] text-[#35536b]"
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Local simulator safeguard: current property-wide documents are restricted to active
+              leases. Former and future tenants retain historical payment visibility without
+              automatic access to current property documents.
+            </span>
+          </div>
+        )}
+
         {downloadError && (
           <div className="rounded-[4px] border border-[#f0c2be] bg-[#fdf2f1] px-4 py-2.5 text-[13px] text-[#a32c22]">
             {downloadError}
@@ -432,11 +467,19 @@ export const ResidentCenterPage: React.FC = () => {
         <div data-testid="resident-center.announcements.page" className="space-y-4">
           <h1 className="text-[24px] font-normal text-[#22292f]">Announcements</h1>
           <div className="rounded-[4px] border border-[#dce1e6] bg-white p-5">
-            {announcements.length === 0 ? (
+            {!balanceSummary.hasActiveLease ? (
+              <p
+                data-testid="resident-center.announcements.inactive-safeguard"
+                className="text-[13px] text-[#6d7a87]"
+              >
+                Local simulator safeguard: current property announcements are only shown to
+                residents with an Active lease.
+              </p>
+            ) : visibleAnnouncements.length === 0 ? (
               <p className="text-[13px] text-[#6d7a87]">No current announcements.</p>
             ) : (
               <ul className="divide-y divide-[#eef1f4] text-[13px]">
-                {announcements.map((a) => (
+                {visibleAnnouncements.map((a) => (
                   <li key={a.id} className="py-3">
                     <div className="font-medium text-[#22292f]">{a.displayLabel}</div>
                     <div className="text-[12px] text-[#6d7a87]">
@@ -647,10 +690,12 @@ export const ResidentCenterPage: React.FC = () => {
                 <Bell className="h-4 w-4 text-[#5c6873]" />
                 <span>New announcements</span>
               </h2>
-              {announcements.length === 0 ? (
+              {visibleAnnouncements.length === 0 ? (
                 <p className="text-[13px] text-[#6d7a87]">No new announcements.</p>
               ) : (
-                <p className="text-[13px] text-[#22292f]">{announcements[0].displayLabel}</p>
+                <p className="text-[13px] text-[#22292f]">
+                  {visibleAnnouncements[0].displayLabel}
+                </p>
               )}
             </section>
 

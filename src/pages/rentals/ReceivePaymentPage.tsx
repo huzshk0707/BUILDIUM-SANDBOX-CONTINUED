@@ -11,11 +11,13 @@ import type { PaymentMethod } from '../../types/domain';
 import { formatCurrency } from '../../utils/formatters';
 import {
   computeAccountBalance,
-  getNextTransactionId,
-  getPaymentStatusLabel,
   LEASE_ACCOUNTS,
   parseCurrencyInput,
 } from '../../utils/ledger';
+import {
+  buildDefaultFifoChargeAllocations,
+  computeLeaseChargeBalances,
+} from '../../utils/arAllocation';
 
 interface PaymentRow {
   accountId: string;
@@ -36,8 +38,7 @@ export const ReceivePaymentPage: React.FC = () => {
   const navigate = useNavigate();
   const leases = useAppStore((s) => s.leases);
   const tenants = useAppStore((s) => s.tenants);
-  const addLedgerEntry = useAppStore((s) => s.addLedgerEntry);
-  const addUndepositedPayment = useAppStore((s) => s.addUndepositedPayment);
+  const receiveTenantPayment = useAppStore((s) => s.receiveTenantPayment);
 
   const lease = useMemo(() => leases.find((l) => l.id === leaseId), [leases, leaseId]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -46,6 +47,11 @@ export const ReceivePaymentPage: React.FC = () => {
   useEffect(() => {
     checkNumberRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const arSummary = useMemo(
+    () => computeLeaseChargeBalances(lease?.ledgerEntries ?? []),
+    [lease]
+  );
 
   const accountBalances = useMemo(() => {
     const entries = lease?.ledgerEntries ?? [];
@@ -70,6 +76,8 @@ export const ReceivePaymentPage: React.FC = () => {
     { accountId: 'rent-income', amountText: formatCurrency(initialAllocatedAmount) },
     { accountId: '', amountText: '$0.00' },
   ]);
+  const [useManualChargeAlloc, setUseManualChargeAlloc] = useState<boolean>(false);
+  const [manualChargeTexts, setManualChargeTexts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const accountOptions = useMemo(
@@ -82,6 +90,43 @@ export const ReceivePaymentPage: React.FC = () => {
     tenants.forEach((t) => names.add(t.name));
     return Array.from(names).map((name) => ({ value: name, label: name }));
   }, [tenants]);
+
+  const parsedTopAmount = useMemo(() => {
+    const val = parseCurrencyInput(amountText);
+    return Number.isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
+  }, [amountText]);
+
+  const fifoPreview = useMemo(
+    () => buildDefaultFifoChargeAllocations(lease?.ledgerEntries ?? [], parsedTopAmount),
+    [lease, parsedTopAmount]
+  );
+
+  const effectiveChargeAllocations = useMemo(() => {
+    if (!useManualChargeAlloc) {
+      const map: Record<string, number> = {};
+      for (const link of fifoPreview.allocations) {
+        map[link.chargeId] = link.amount;
+      }
+      return map;
+    }
+    const map: Record<string, number> = {};
+    for (const charge of arSummary.openCharges) {
+      const raw = manualChargeTexts[charge.chargeId];
+      const parsed = raw !== undefined ? parseCurrencyInput(raw) : 0;
+      map[charge.chargeId] = Number.isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100;
+    }
+    return map;
+  }, [useManualChargeAlloc, fifoPreview.allocations, arSummary.openCharges, manualChargeTexts]);
+
+  const totalChargeAllocated = useMemo(() => {
+    const sum = Object.values(effectiveChargeAllocations).reduce((acc, v) => acc + v, 0);
+    return Math.round(sum * 100) / 100;
+  }, [effectiveChargeAllocations]);
+
+  const unappliedPreview = useMemo(
+    () => Math.round(Math.max(0, parsedTopAmount - totalChargeAllocated) * 100) / 100,
+    [parsedTopAmount, totalChargeAllocated]
+  );
 
   const totalBalance = useMemo(() => {
     const sum = rows.reduce((acc, row) => {
@@ -103,19 +148,24 @@ export const ReceivePaymentPage: React.FC = () => {
     return <PlaceholderPage title="Lease not found" />;
   }
 
+  const syncAccountRowsFromAmount = (nextAmount: number) => {
+    setRows((prev) => {
+      if (prev.length === 0) return prev;
+      const next = [...prev];
+      const row0Balance = next[0].accountId ? (accountBalances[next[0].accountId] ?? 0) : 0;
+      const applied = row0Balance > 0 ? Math.min(nextAmount, row0Balance) : nextAmount;
+      next[0] = { ...next[0], amountText: formatCurrency(applied) };
+      return next;
+    });
+  };
+
   const handleTopAmountChange = (nextText: string) => {
     setAmountText(nextText);
+    setUseManualChargeAlloc(false);
     setError(null);
     const parsed = parseCurrencyInput(nextText);
     if (!Number.isNaN(parsed)) {
-      setRows((prev) => {
-        if (prev.length === 0) return prev;
-        const next = [...prev];
-        const row0Balance = next[0].accountId ? (accountBalances[next[0].accountId] ?? 0) : 0;
-        const applied = row0Balance > 0 ? Math.min(parsed, row0Balance) : parsed;
-        next[0] = { ...next[0], amountText: formatCurrency(applied) };
-        return next;
-      });
+      syncAccountRowsFromAmount(parsed);
     }
   };
 
@@ -133,6 +183,7 @@ export const ReceivePaymentPage: React.FC = () => {
 
   const handleRowAmountChange = (idx: number, nextText: string) => {
     setError(null);
+    setUseManualChargeAlloc(false);
     setRows((prev) => {
       const updated = prev.map((r, i) => (i === idx ? { ...r, amountText: nextText } : r));
       const sum = updated.reduce((acc, row) => {
@@ -155,6 +206,7 @@ export const ReceivePaymentPage: React.FC = () => {
   };
 
   const handleRemoveRow = (idx: number) => {
+    setUseManualChargeAlloc(false);
     setRows((prev) => {
       if (prev.length <= 1) return prev;
       const updated = prev.filter((_, i) => i !== idx);
@@ -171,6 +223,45 @@ export const ReceivePaymentPage: React.FC = () => {
     setRows((prev) => [...prev, { accountId: '', amountText: '$0.00' }]);
   };
 
+  const handleChargeAllocChange = (chargeId: string, nextText: string) => {
+    setError(null);
+    const seed: Record<string, string> = {};
+    if (!useManualChargeAlloc) {
+      for (const ch of arSummary.openCharges) {
+        const val = effectiveChargeAllocations[ch.chargeId] ?? 0;
+        seed[ch.chargeId] = formatCurrency(val);
+      }
+    }
+    const nextManual = { ...(useManualChargeAlloc ? manualChargeTexts : seed), [chargeId]: nextText };
+    setUseManualChargeAlloc(true);
+    setManualChargeTexts(nextManual);
+
+    const allocatedSum = arSummary.openCharges.reduce((acc, ch) => {
+      const val = parseCurrencyInput(nextManual[ch.chargeId] ?? '0');
+      return Number.isNaN(val) ? acc : acc + val;
+    }, 0);
+    const rounded = Math.round(allocatedSum * 100) / 100;
+    if (rounded > parsedTopAmount) {
+      setAmountText(formatCurrency(rounded));
+      syncAccountRowsFromAmount(rounded);
+    }
+  };
+
+  const handleChargeAllocBlur = (chargeId: string) => {
+    if (!useManualChargeAlloc) return;
+    setManualChargeTexts((prev) => {
+      const raw = prev[chargeId] ?? '0';
+      const val = parseCurrencyInput(raw);
+      return Number.isNaN(val) ? prev : { ...prev, [chargeId]: formatCurrency(val) };
+    });
+  };
+
+  const handleResetFifo = () => {
+    setUseManualChargeAlloc(false);
+    setManualChargeTexts({});
+    setError(null);
+  };
+
   const savePayment = (stayOnForm: boolean) => {
     if (!date.trim()) {
       setError('Date is required.');
@@ -183,7 +274,7 @@ export const ReceivePaymentPage: React.FC = () => {
       return;
     }
 
-    const allocations = rows
+    const accountAllocations = rows
       .map((row) => {
         const val = parseCurrencyInput(row.amountText);
         const acct = LEASE_ACCOUNTS.find((a) => a.id === row.accountId);
@@ -196,50 +287,53 @@ export const ReceivePaymentPage: React.FC = () => {
       })
       .filter((a): a is NonNullable<typeof a> => a !== null);
 
-    if (allocations.length === 0) {
+    if (accountAllocations.length === 0 && arSummary.openCharges.length === 0) {
       setError('Please apply the payment to at least one account.');
       return;
     }
 
-    const allocSum = Math.round(
-      allocations.reduce((sum, alloc) => sum + alloc.amount, 0) * 100
-    ) / 100;
+    const explicitChargeAllocations = useManualChargeAlloc
+      ? arSummary.openCharges.map((ch) => {
+          const parsed = parseCurrencyInput(manualChargeTexts[ch.chargeId] ?? '0');
+          return {
+            chargeId: ch.chargeId,
+            amount: Number.isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100,
+          };
+        })
+      : undefined;
 
-    if (totalBalance > 0 && allocSum > totalBalance + 0.001) {
-      setError('Allocated payment total cannot exceed the account balance.');
-      return;
-    }
+    const paymentAmount = useManualChargeAlloc
+      ? Math.round(parsedTop * 100) / 100
+      : Math.round(
+          Math.max(
+            parsedTop,
+            accountAllocations.reduce((sum, a) => sum + a.amount, 0)
+          ) * 100
+        ) / 100;
 
-    const txId = getNextTransactionId(lease.ledgerEntries, 'payment');
-
-    addLedgerEntry(lease.id, {
-      id: txId,
-      type: 'payment',
+    const result = receiveTenantPayment({
+      leaseId: lease.id,
       date: date.trim(),
-      amount: -allocSum,
+      amount: paymentAmount,
       paymentMethod,
       checkNumber: checkNumber.trim() || undefined,
       receivedFrom,
       memo: memo.trim(),
-      statusLabel: getPaymentStatusLabel(paymentMethod),
-      allocations,
-      depositId: null,
+      chargeAllocations: explicitChargeAllocations,
+      accountAllocations,
     });
 
-    addUndepositedPayment({
-      id: txId,
-      leaseId: lease.id,
-      date: date.trim(),
-      method: paymentMethod,
-      amount: allocSum,
-      memo: memo.trim(),
-      depositId: null,
-    });
+    if (!result.ok) {
+      setError(result.error ?? 'Unable to save payment.');
+      return;
+    }
 
     if (stayOnForm) {
       setAmountText('$0.00');
       setCheckNumber('');
       setMemo('');
+      setUseManualChargeAlloc(false);
+      setManualChargeTexts({});
       setRows([
         { accountId: 'rent-income', amountText: '$0.00' },
         { accountId: '', amountText: '$0.00' },
@@ -483,6 +577,101 @@ export const ReceivePaymentPage: React.FC = () => {
               <span>Add row</span>
             </button>
           </div>
+
+          {/* Charge-level AR allocation panel */}
+          {arSummary.openCharges.length > 0 && (
+            <div
+              data-testid="rentals.payment-form.charge-allocations"
+              className="rounded-[4px] border border-[#dce1e6] bg-[#fafbfc] p-4"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[13.5px] font-semibold text-[#22292f]">
+                    Charge-level AR allocation ({arSummary.openCharges.length} open{' '}
+                    {arSummary.openCharges.length === 1 ? 'charge' : 'charges'})
+                  </h2>
+                  <p className="text-[11.5px] text-[#5c6873]">
+                    {useManualChargeAlloc
+                      ? 'Manual per-charge allocation active.'
+                      : 'Automatically allocates oldest open charge first (FIFO). Edit any charge amount below to override.'}
+                  </p>
+                </div>
+                {useManualChargeAlloc && (
+                  <button
+                    type="button"
+                    data-testid="rentals.payment-form.action.reset-fifo"
+                    onClick={handleResetFifo}
+                    className="text-[12px] font-medium text-[#2974a6] hover:underline"
+                  >
+                    Reset to FIFO
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto rounded-[3px] border border-[#e2e7ec] bg-white">
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-[#e2e7ec] bg-[#f4f6f8] text-[10.5px] font-semibold tracking-wider text-[#46535f] uppercase">
+                      <th className="px-3 py-2">Charge date</th>
+                      <th className="px-3 py-2">Account &amp; memo</th>
+                      <th className="px-3 py-2 text-right">Remaining</th>
+                      <th className="w-[140px] px-3 py-2 text-right">Apply</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#edf1f4]">
+                    {arSummary.openCharges.map((ch) => {
+                      const displayVal = useManualChargeAlloc
+                        ? manualChargeTexts[ch.chargeId] ?? '$0.00'
+                        : formatCurrency(effectiveChargeAllocations[ch.chargeId] ?? 0);
+                      return (
+                        <tr
+                          key={ch.chargeId}
+                          data-testid={`rentals.payment-form.charge-row.${ch.chargeId}`}
+                        >
+                          <td className="px-3 py-2 whitespace-nowrap text-[#22292f]">{ch.date}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-[#22292f]">{ch.accountName}</div>
+                            {ch.memo && <div className="text-[11px] text-[#6d7a87]">{ch.memo}</div>}
+                          </td>
+                          <td className="px-3 py-2 text-right text-[#46535f]">
+                            {formatCurrency(ch.remainingBalance)}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              data-testid={`rentals.payment-form.charge-input.${ch.chargeId}`}
+                              aria-label={`Apply payment to charge ${ch.date} ${ch.accountName}`}
+                              value={displayVal}
+                              onChange={(e) => handleChargeAllocChange(ch.chargeId, e.target.value)}
+                              onBlur={() => handleChargeAllocBlur(ch.chargeId)}
+                              className="h-[32px] w-full rounded-[3px] border border-[#d4dbe1] bg-white px-2 text-right text-[12.5px] text-[#22292f] outline-none focus:border-[#66b376]"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#46535f]">
+                <span>
+                  Applied to charges:{' '}
+                  <strong data-testid="rentals.payment-form.charge-total" className="text-[#22292f]">
+                    {formatCurrency(totalChargeAllocated)}
+                  </strong>
+                </span>
+                {unappliedPreview > 0.004 && (
+                  <span
+                    data-testid="rentals.payment-form.unapplied-preview"
+                    className="rounded-[3px] bg-[#edf6ef] px-2 py-0.5 font-medium text-[#2c6e3b]"
+                  >
+                    Unapplied payment credit: {formatCurrency(unappliedPreview)}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Bottom action bar */}
           <div className="flex flex-wrap items-center gap-3 pt-3">

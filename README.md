@@ -26,9 +26,9 @@ bun run preview
 
 ```bash
 bun run lint          # TypeScript typecheck (tsc --noEmit)
-bun run test          # Pure accounting, double-entry ledger, PDF/ZIP immutability, leasing lifecycle, Phase 4.1/4.2 dataset integrity, Phase 5/5.1 operational validation & Phase 6 comm/files/role-isolation unit tests (109 tests)
+bun run test          # Pure accounting, double-entry ledger, PDF/ZIP immutability, leasing lifecycle, Phase 4.1–6.1 integrity/isolation & Phase 7 bill attachments, PDF/CSV exports, AR allocation unit tests (127 tests)
 bun run build         # Production Vite bundle
-bun run test:e2e      # Playwright E2E flows (24 tests across 9 specs: Golden Paths + Phases 2–6 including Communication, File Details & eSignatures, Resident Center, Owner Portal, Community Calendar & Settings)
+bun run test:e2e      # Playwright E2E flows (28 tests across 10 specs: Golden Paths + Phases 2–7 including Phase 6.1 upload durability & Phase 7 bill attachments, PDF/CSV exports, AR allocation, and Accounting views)
 ```
 
 ## Deployment (Vercel)
@@ -39,30 +39,33 @@ This repository includes `vercel.json` with SPA fallback rewrites so deep links 
 2. Import the repository in [Vercel](https://vercel.com/new) with framework preset **Vite** (`bun install --frozen-lockfile`, `bun run build`, output directory `dist`).
 3. Deploy and replace `<DEPLOY_URL_HERE>` above with your live URL.
 
-## Included Modules (Phases 5.1 & 6 Complete)
+## Included Modules (Phases 6.1 & 7 Complete)
 
+- **Phase 6.1 Integrity Corrections & Phase 7 Verification + Accounting Foundations (Phase 6.1 & Phase 7)**: Durable property file upload completion before success/navigation (repairing CI run `49204878925` and aligning Lesson 18 to Juniper Workshop), strict resident request isolation & separated active vs historical resident audience eligibility (`roleIsolation.ts`), explicit Owner Portal role-switch authorization checks, clean multi-property Community Calendar event validation, and Phase 7 accounting foundations: **Foundation A** durable IndexedDB + SHA-256 vendor bill attachments (`RecordBillModal`, `BillsTable`, `BillsPage` for Unpaid & Paid bills without mutating financial fields), **Foundation B** real client-side PDF & CSV/Excel report exports across all 11 live reports + General Ledger & Chart of Accounts (`reportExport.ts`), and **Foundation C** charge-level Accounts Receivable allocation (`arAllocation.ts`, FIFO auto-allocation, manual per-charge overrides, unapplied credit handling, open-charge receivable strip, and open-charge-dated delinquency aging). Also resolves all 10 remaining Accounting & Report submenus cleanly with explicit `Sandbox-only`, `Read-only preview`, and `Offline boundary` classifications.
 - **Communication, File Details Viewer, eSignature Documents, Resident Center, Rental Owner Portal, Community Calendar & Settings (Phase 6 — PR #7, PR #8, PR #9, PR #10 & PR #15)**: `Communication → Emails` (`Threads`, `Sent`, `Scheduled (0)`, `Drafts`) + docked `EmailComposerModal` (`Individual`/`Property` recipient picker with `Send` strictly disabled on 0 individuals, `Attach from Buildium` `Account → Rental` filtering, durable auto-save & reload readback) + 7 offline Communication submenus; full-screen `FileDetailsViewer` (verified binary preview, exact 7 Buildium categories, `Cancel` preservation, default-Off `Rental owners`/`Tenants` sharing switches, metadata-only guards); 5-tab `Files → eSignature documents` (`Powered by Dropbox Sign`, read-only disabled settings); independent white-sidebar `Resident Center` (`Home`, `Payments` live `$450.00` ledger balance, isolated `Documents`/`Requests`/`Calendar`) + `Rental Owner` role-switch modal & Owner Portal `Documents`; expanded `Community calendar` (`ADD PROPERTIES (UP TO 15)` chips, `Today`/`<`/`>` month navigation, `Day|Week|Month`, cancelable `Create event` preview, 0 staff tasks); offline `Settings`, `Users` (verified staff vs imported aliases), `User roles` (10 roles), `Import data` (52 tables / 3,810 rows / 40 coupons), and `Add-on services`; +3 Practice Mode exercises (33 total).
 - **Application Shell, Navigation, Global Search & Dashboard (Phases 2, 2.1, 5 & 6)**: Exact Buildium navy rail (`#14364d`), collapsible sidebar, all 13 primary modules, 3 footer modules, all 12 flyouts (78 submenu/action items including scrollable 19-item `Shortcuts`), orange `BUY NOW` non-transactional boundary, `BP` avatar, TopBar Activity Feed + compact `Owner Portal` role switcher + split `N Drafts | + Compose email` dock, live shared-store `Global Search` overlay (including Tasks, Work Orders, Projects, Vendors, Files, Email Drafts), live 6-card `Dashboard`, and updated `Analytics Hub` trial upgrade gate.
 - **Maintenance, Tasks, Vendors, Work Orders, Projects & Open Tasks Report (Phases 5 & 5.1 — PR #6, PR #7, PR #11 & PR #15)**: Store-level atomic operational relationship validation (`src/utils/operationalValidation.ts`), preserved `Unknown` imported operational observations, `Tasks → Incoming requests`, `All tasks`, `My tasks`, `Add task` (`To do` TASK-016, vacant-unit `Resident request` blocker, `Contact request` MAINT-015 routed out of `Incoming requests` into `All tasks`), Task Detail (`Summary` & `Work orders` tabs), `All projects` (`Create project` & non-duplicating task association), shared `Maintenance → Vendors` (+ inline `Add new` vendor & exact missing-insurance warning), `Work orders` (+ standalone blocker & task-linked `Add work order`), and live dynamic `Reports → Open tasks`.
 - **Rentals, Properties, Units, Tenants, Owners & Durable Files (Phases 4 & 4.1)**: Complete `Properties` directory, Lesson 14 Multi-Family `Add property` flow, 9-tab `Property Summary` + required `Year built` `Edit listing information` modal + Notes + IndexedDB-persisted SHA-256-verified `Upload File` modal (`TRAINING-FILES-014.txt`), `Files → All files` directory with `Location: Rental` filtering and fail-closed integrity verification, `Add unit` with auto-appended `- <unitNumber>` street address, Vacant/Occupied `Unit Detail`, 8-tab `Lease Summary` + `Tenants` tab, `Rent roll`, `Lease Ledger`, `Tenants`, `Rental owners`, and `Outstanding balances`.
 - **Leasing & Lease Lifecycle (Phases 4 & 4.1 — PR #12, PR #13 & PR #14)**: `Listings` & unpublished `Listing details`, `Leasing pipeline`, `Prospects`, contact-free `Applicants`, `Draft leases` & `Add lease` / `Add draft lease` (ID-based participant isolation with zero name-matching, atomic validation with zero orphan records, unsigned `Not sent` / `Not executed` drafts excluded from Rent Roll), and `Lease management` across all 6 queues with exact 5 Buildium renewal offer statuses (`Not sent` default), exact 8 `Days left` buckets, status-only `Accepted` persistence, and scheduled Move-Out / Move-In workflows.
 - **Sanitized Portfolio Dataset Integrity & Complete Promotion (Phases 4.1, 4.2, 5, 5.1 & 6 — PR #15)**: Isolated `Live Mode`, `Practice Mode`, `Portfolio 2026` (`Buildium Portfolio Snapshot — December 2026`: all 52 tables / 3,810 rows reconciled with zero fabrication across accounting, operational, communication, role, coupon, configuration, and 13 deeply frozen `Captured trial snapshots`), plus future `task-attempt:*` storage/IndexedDB namespaces with monotonic switch-token concurrency guards.
-- **Accounting, Banking, Partial Bill Payments, Financial Reports, Document Integrity Gate & Isolated Owner Portal (Phases 3, 3.1, 3.2 & 4.1)**: Banking index + unlinked registers, Bills with partial payments & check payments, Lesson 9 Manual Bank Reconciliation, all 8 live dynamic financial reports + double-entry Balance Sheet, 6-step `Batched reports` wizard with real `pdf-lib` merging & SHA-256 IndexedDB immutability, and strictly owner-scoped `Rental Owner Portal`.
+- **Accounting, Banking, Partial Bill Payments, Financial Reports, Document Integrity Gate & Isolated Owner Portal (Phases 3, 3.1, 3.2, 4.1 & 7)**: Banking index + unlinked registers, Bills with partial payments, check payments & durable invoice attachments, Lesson 9 Manual Bank Reconciliation, all 11 live dynamic financial/operational reports + double-entry Balance Sheet + General Ledger + Chart of Accounts with real PDF/CSV exports, 6-step `Batched reports` wizard with real `pdf-lib` merging & SHA-256 IndexedDB immutability, and strictly owner-scoped `Rental Owner Portal`.
 
-## Unverified Accounting Submenus Kept Preview-Only
+## Phase 7 Resolution of Uncaptured Accounting & Report Submenus
 
-Per strict trial fidelity rules, no unverified accounting sub-screens were invented. The following 8 `Accounting` submenus remain clean placeholder preview boundaries until corresponding Buildium trial screenshots are captured in `BUILDIUM-TUTORIAL`:
+None of the 10 previously uncaptured `Accounting` & `Reports` screens remain generic placeholders. Per strict trial fidelity rules, live sandbox-backed views are explicitly labeled **`Sandbox-only`** while unverified or external transactional workflows remain honest **`Read-only preview`** or **`Offline boundary`** surfaces until Buildium trial screenshots are captured in `BUILDIUM-TUTORIAL`:
 
-| Submenu Route | Current Status | Trial Screenshots Needed Before Interactive Implementation |
+| Route | Phase 7 Classification | Behavior |
 |---|---|---|
-| `/accounting/financials` | Preview placeholder | Financials overview landing page & property filter bar |
-| `/accounting/general-ledger` | Preview placeholder | General ledger filter card, journal entry modal, and ledger table |
-| `/accounting/recurring-transactions` | Preview placeholder | Recurring transactions list tabs and create-schedule modal |
-| `/accounting/eft-approvals` | Preview placeholder | EFT approvals queue (safe non-transactional trial boundary) |
-| `/accounting/budgets` | Preview placeholder | Budgets list, Add budget form, and monthly grid |
-| `/accounting/chart-of-accounts` | Preview placeholder | Chart of accounts tree/table, Add account modal, and sub-account rules |
-| `/accounting/company-financials` | Preview placeholder | Company financials landing view and filter controls |
-| `/accounting/1099-efiling` | Preview placeholder | 1099-NEC eFiling landing page (safe non-filing trial boundary) |
+| `/accounting/general-ledger` | `Sandbox-only` | Live balanced double-entry General Ledger register with property/account/basis filters and PDF/CSV export |
+| `/accounting/chart-of-accounts` | `Sandbox-only` | Live grouped Chart of Accounts directory with live balances and PDF/CSV export |
+| `/reports/cash-flow-statement-consolidated` | `Sandbox-only` | Live multi-property Consolidated Cash Flow report with PDF/CSV/Excel export |
+| `/reports/unpaid-bills-by-vendor` | `Sandbox-only` | Live vendor-grouped Unpaid Bills aging report with PDF/CSV/Excel export |
+| `/accounting/financials` | `Read-only preview` | Live summary metrics with direct links to verified Financials reports (`Income statement`, `Balance sheet`, `Cash flow`, `General ledger`) |
+| `/accounting/company-financials` | `Read-only preview` | Honest read-only boundary separating management-company books from rental property books |
+| `/accounting/recurring-transactions` | `Read-only preview` | Honest read-only boundary until trial schedule screenshots are captured |
+| `/accounting/budgets` | `Read-only preview` | Honest read-only boundary until trial budget grid screenshots are captured |
+| `/accounting/eft-approvals` | `Offline boundary` | Safe non-transactional training boundary (no external EFT/ACH dispatch) |
+| `/accounting/1099-efiling` | `Offline boundary` | Safe non-filing training boundary (no IRS/tax e-filing transmission) |
 
 ## Audit & Multi-Phase Documentation
 
@@ -103,7 +106,12 @@ Per strict trial fidelity rules, no unverified accounting sub-screens were inven
 - [Phase 6 Dataset Reconciliation Report](docs/phase-06-dataset-reconciliation.md)
 - [Phase 6 Matched-Viewport Visual Comparison](docs/phase-06-visual-comparison.md)
 - [Phase 6 Acceptance & Regression Test Results](docs/phase-06-acceptance-tests.md)
+- [Phase 6.1 Integrity Corrections & CI Repair](docs/phase-06-1-integrity-corrections.md)
 - [Phase 7 Readiness Inventory & Deferred Phase 8 Notes](docs/phase-07-readiness-inventory.md)
+- [Phase 7 Complete 296-Screenshot Visual Coverage Register](docs/phase-07-visual-coverage-register.md)
+- [Phase 7 Navigation & Action Audit](docs/phase-07-navigation-action-audit.md)
+- [Phase 7 Accounting Foundations & Phase 8 Readiness](docs/phase-07-accounting-foundations.md)
+- [Phase 7 Complete Verification Report](docs/phase-07-verification-report.md)
 - [Buildium Reference Map (`BUILDIUM-TUTORIAL` main + PRs 1–15)](docs/buildium-reference-map.md)
 - [Complete Screen Coverage Matrix](docs/screen-coverage-matrix.md)
 - [Previous-Commit Regression Inventory](docs/regression-inventory.md)

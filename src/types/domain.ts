@@ -130,10 +130,19 @@ export interface LedgerAllocation {
   amount: number;
 }
 
+export interface ChargeAllocationLink {
+  chargeId: string;
+  amount: number;
+  accountId: string;
+  accountName: string;
+}
+
 export interface LedgerEntry {
   id: string;
   date: string;
   type: 'charge' | 'payment';
+  /** Optional explicit entry kind distinguishing tenant credits from cash/check payments */
+  entryKind?: 'charge' | 'payment' | 'credit';
   accountName?: string;
   statusLabel: string;
   memo: string;
@@ -142,6 +151,12 @@ export interface LedgerEntry {
   checkNumber?: string;
   receivedFrom?: string;
   allocations: LedgerAllocation[];
+  /** Explicit charge-level AR allocation links for payments and credits */
+  chargeAllocations?: ChargeAllocationLink[];
+  /** Unapplied portion of a payment or credit held on the lease until future charges exist */
+  unappliedAmount?: number;
+  /** Optional idempotency token preventing duplicate payment posting */
+  idempotencyKey?: string;
   depositId?: string | null;
 }
 
@@ -417,6 +432,23 @@ export interface VendorBillPayment {
   allocations?: BillPaymentAllocation[];
 }
 
+export interface BillAttachment {
+  id: string;
+  billId: string;
+  artifactId: string;
+  environmentId: string;
+  fileName: string;
+  title?: string;
+  mimeType: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  sha256: string;
+  propertyId?: string | null;
+  unitId?: string | null;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
 export interface VendorBill {
   id: string;
   date: string;
@@ -434,6 +466,8 @@ export interface VendorBill {
   paidBankAccountId?: string;
   paidCheckNumber?: string;
   paidTransactionId?: string;
+  /** Durable bill-level file attachments stored in IndexedDB with SHA-256 verification */
+  attachments?: BillAttachment[];
   /** True when imported from a source observation without verified bill date / property / GL account allocation */
   isIncompleteObservation?: boolean;
   /** Original displayed status from source CSV (e.g. 'Unpaid', 'Paid') */
@@ -752,6 +786,8 @@ export interface EmailDraftAttachment {
   sha256?: string;
   mimeType: string;
   source: 'buildium' | 'upload';
+  /** True when the referenced Buildium PropertyFile was deleted after being attached to this draft */
+  sourceDeleted?: boolean;
 }
 
 export interface EmailDraft {

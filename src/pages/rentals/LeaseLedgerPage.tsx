@@ -12,6 +12,8 @@ import { TransactionDetailOverlay } from '../../components/domain/rentals/Transa
 import { PlaceholderPage } from '../PlaceholderPage';
 import { useAppStore } from '../../store/useAppStore';
 import { computeCurrentBalance, computeRunningLedger } from '../../utils/ledger';
+import { computeLeaseChargeBalances } from '../../utils/arAllocation';
+import { formatCurrency } from '../../utils/formatters';
 
 const PRIMARY_TABS = [
   { key: 'summary', label: 'Summary', testId: 'rentals.ledger.tab.summary' },
@@ -64,6 +66,7 @@ export const LeaseLedgerPage: React.FC = () => {
   const ledgerEntries = lease?.ledgerEntries ?? [];
 
   const currentBalance = useMemo(() => computeCurrentBalance(ledgerEntries), [ledgerEntries]);
+  const arSummary = useMemo(() => computeLeaseChargeBalances(ledgerEntries), [ledgerEntries]);
   const ledgerRows = useMemo(
     () => computeRunningLedger(ledgerEntries, sortDir),
     [ledgerEntries, sortDir]
@@ -201,6 +204,88 @@ export const LeaseLedgerPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* Charge-level AR status summary */}
+              {(arSummary.openCharges.length > 0 || arSummary.totalUnappliedAmount > 0.004) && (
+                <section
+                  aria-label="Open charges receivable summary"
+                  data-testid="rentals.ledger.ar-summary"
+                  className="mb-4 rounded-[4px] border border-[#dce1e6] bg-[#fafbfc] px-4 py-3"
+                >
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12px] font-semibold text-[#22292f]">
+                      Open charges ({arSummary.openCharges.length}) · Charge-level AR allocation
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#46535f]">
+                      <span>
+                        Open charges total:{' '}
+                        <strong className="text-[#22292f]">
+                          {formatCurrency(arSummary.totalOpenChargeBalance)}
+                        </strong>
+                      </span>
+                      {arSummary.totalUnappliedAmount > 0.004 && (
+                        <span
+                          data-testid="rentals.ledger.ar-unapplied"
+                          className="rounded-[3px] bg-[#edf6ef] px-2 py-0.5 font-medium text-[#2c6e3b]"
+                        >
+                          Unapplied credit: {formatCurrency(arSummary.totalUnappliedAmount)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {arSummary.openCharges.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-[12px]">
+                        <thead>
+                          <tr className="border-b border-[#e2e7ec] text-[10.5px] font-semibold tracking-wider text-[#5c6873] uppercase">
+                            <th className="py-1.5 pr-3">Date</th>
+                            <th className="py-1.5 pr-3">Account</th>
+                            <th className="py-1.5 pr-3">Memo</th>
+                            <th className="py-1.5 pr-3 text-right">Original</th>
+                            <th className="py-1.5 pr-3 text-right">Paid / Credited</th>
+                            <th className="py-1.5 pr-3 text-right">Remaining</th>
+                            <th className="py-1.5 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#edf1f4]">
+                          {arSummary.openCharges.map((ch) => (
+                            <tr
+                              key={ch.chargeId}
+                              data-testid={`rentals.ledger.ar-charge.${ch.chargeId}`}
+                            >
+                              <td className="py-1.5 pr-3 whitespace-nowrap text-[#22292f]">
+                                {ch.date}
+                              </td>
+                              <td className="py-1.5 pr-3 text-[#22292f]">{ch.accountName}</td>
+                              <td className="py-1.5 pr-3 text-[#5c6873]">{ch.memo || '—'}</td>
+                              <td className="py-1.5 pr-3 text-right text-[#46535f]">
+                                {formatCurrency(ch.originalAmount)}
+                              </td>
+                              <td className="py-1.5 pr-3 text-right text-[#46535f]">
+                                {formatCurrency(ch.allocatedPayments + ch.allocatedCredits)}
+                              </td>
+                              <td className="py-1.5 pr-3 text-right font-semibold text-[#22292f]">
+                                {formatCurrency(ch.remainingBalance)}
+                              </td>
+                              <td className="py-1.5 text-right">
+                                <span
+                                  className={`inline-block rounded-[3px] px-1.5 py-0.5 text-[11px] font-medium ${
+                                    ch.status === 'Partially paid'
+                                      ? 'bg-[#fff4e5] text-[#9a5b13]'
+                                      : 'bg-[#f4f6f8] text-[#46535f]'
+                                  }`}
+                                >
+                                  {ch.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Filter + Ledger table card */}
               <section

@@ -26,6 +26,7 @@ export interface ExportReportDialogProps {
   hasResults: boolean;
   initialOrientation?: 'Portrait' | 'Landscape';
   onClose: () => void;
+  onDownloadPdf?: (orientation: 'Portrait' | 'Landscape') => void;
   previewProps: Omit<
     UnpaidBillsPdfPreviewProps,
     'showGridLines' | 'orientation'
@@ -37,6 +38,7 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
   hasResults,
   initialOrientation = 'Portrait',
   onClose,
+  onDownloadPdf,
   previewProps,
 }) => {
   const [orientation, setOrientation] = useState<'Portrait' | 'Landscape'>(initialOrientation);
@@ -46,8 +48,19 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
 
   if (!open) return null;
 
+  const handleDownload = () => {
+    if (!hasResults) return;
+    onDownloadPdf?.(orientation);
+  };
+
   const handlePrint = () => {
     if (!hasResults) return;
+    window.print();
+  };
+
+  const handleExportAction = () => {
+    if (!hasResults) return;
+    onDownloadPdf?.(orientation);
     window.print();
   };
 
@@ -301,7 +314,8 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
                   <button
                     type="button"
                     aria-label="Download PDF"
-                    onClick={handlePrint}
+                    data-testid="reports.export-modal.preview.action.download"
+                    onClick={handleDownload}
                     className="rounded p-1 hover:bg-white/10"
                   >
                     <Download className="h-4 w-4" />
@@ -369,7 +383,7 @@ export const ExportReportDialog: React.FC<ExportReportDialogProps> = ({
             type="button"
             data-testid="reports.export-modal.action.export"
             disabled={!hasResults}
-            onClick={handlePrint}
+            onClick={handleExportAction}
             className={`rounded-[3px] px-4 py-2 text-[13px] font-medium transition-colors ${
               hasResults
                 ? 'bg-[#66b376] text-white hover:bg-[#56a366]'

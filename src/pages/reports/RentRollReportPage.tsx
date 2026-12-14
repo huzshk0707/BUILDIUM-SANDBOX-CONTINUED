@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Calendar, ChevronDown, Plus } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -8,9 +9,12 @@ import {
 import {
   ReportFilterCard,
   ReportPageHeader,
+  type ReportExportFormat,
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 function formatPlainMoney(val: number): string {
   return val.toLocaleString('en-US', {
@@ -20,10 +24,12 @@ function formatPlainMoney(val: number): string {
 }
 
 export const RentRollReportPage: React.FC = () => {
+  const navigate = useNavigate();
   const leases = useAppStore((s) => s.leases);
   const units = useAppStore((s) => s.units);
   const tenants = useAppStore((s) => s.tenants);
   const properties = useAppStore((s) => s.properties);
+  const reportSettings = useAppStore((s) => s.reportSettings);
 
   const [propertyFilter, setPropertyFilter] = useState<string>('all');
   const [asOfMode, setAsOfMode] = useState<'Current date' | 'Custom date'>('Current date');
@@ -53,6 +59,72 @@ export const RentRollReportPage: React.FC = () => {
   };
 
   const hasResults = Boolean(hasRun && result && result.rows.length > 0);
+
+  const handleExport = (format: ReportExportFormat) => {
+    if (!result || result.rows.length === 0) return;
+    const propertyName =
+      propertyFilter === 'all'
+        ? 'All rentals'
+        : properties.find((p) => p.id === propertyFilter)?.name ?? propertyFilter;
+    const leaseTypes = [includeFixed ? 'Fixed' : '', includeAtWill ? 'At will' : '']
+      .filter(Boolean)
+      .join(', ');
+    const balances = [
+      includeOutstanding ? 'Outstanding' : '',
+      includeZero ? 'Zero' : '',
+      includeCredit ? 'Credit' : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    void exportFinancialReport(format, {
+      fileBaseName: 'rent-roll-report',
+      reportName: 'Rent roll',
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: propertyName },
+        { label: 'As Of', value: asOfMode === 'Current date' ? `Current date (${asOfDate})` : asOfDate },
+        { label: 'Lease Types', value: leaseTypes || 'None' },
+        { label: 'Balances', value: balances || 'None' },
+      ],
+      reportMessage,
+      headers: [
+        'Property',
+        'Unit',
+        'Tenant',
+        'Lease Start',
+        'Lease End',
+        'Bed/Bath',
+        'Rent',
+        'Market Rent',
+        'Balance Due',
+      ],
+      rows: result.rows.map((r) => [
+        r.propertyName,
+        r.unitLabel,
+        r.tenantName,
+        r.leaseStart,
+        r.leaseEnd,
+        r.bedBath,
+        r.rent.toFixed(2),
+        r.marketRent.toFixed(2),
+        r.balanceDue.toFixed(2),
+      ]),
+      totalsRows: [
+        [
+          'Grand Total',
+          `${result.rows.length} leases`,
+          '',
+          '',
+          '',
+          '',
+          result.summary.rent.toFixed(2),
+          result.summary.marketRent.toFixed(2),
+          result.summary.balanceDue.toFixed(2),
+        ],
+      ],
+    });
+  };
 
   const summaryRows = useMemo(() => {
     if (!result) return [];
@@ -103,10 +175,8 @@ export const RentRollReportPage: React.FC = () => {
         reportMessage={reportMessage}
         onReportMessageChange={setReportMessage}
         onRunReport={handleRunReport}
-        onExport={() => {}}
+        onExport={handleExport}
         hasResults={hasResults}
-        showAddFilters
-        onToggleAddFilters={() => {}}
       >
         {/* Row 1: PROPERTIES, UNIT, AS OF */}
         <div className="flex flex-wrap items-end gap-4">
@@ -369,7 +439,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.rent)}
@@ -378,7 +448,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.recurringCharges)}
@@ -387,7 +457,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.recurringCredits)}
@@ -396,7 +466,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.recurringTotal)}
@@ -405,7 +475,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.depositsHeld)}
@@ -414,7 +484,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.prepayments)}
@@ -423,7 +493,7 @@ export const RentRollReportPage: React.FC = () => {
                           <td className="px-3 py-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="font-medium text-[#2974a6] hover:underline"
                             >
                               {formatPlainMoney(row.balanceDue)}

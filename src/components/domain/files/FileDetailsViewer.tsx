@@ -30,6 +30,15 @@ export const FileDetailsViewer: React.FC<FileDetailsViewerProps> = ({
   const file = useAppStore((s) => s.propertyFiles.find((f) => f.id === fileId) ?? null);
   const properties = useAppStore((s) => s.properties);
   const updatePropertyFile = useAppStore((s) => s.updatePropertyFile);
+  const activeEnvironmentId = useAppStore((s) => s.activeEnvironmentId);
+  const environmentSwitchToken = useAppStore((s) => s.environmentSwitchToken);
+  const portalRole = useAppStore((s) => s.portalRole);
+
+  const [initialContext] = useState(() => ({
+    activeEnvironmentId,
+    environmentSwitchToken,
+    portalRole,
+  }));
 
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -38,6 +47,16 @@ export const FileDetailsViewer: React.FC<FileDetailsViewerProps> = ({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      activeEnvironmentId !== initialContext.activeEnvironmentId ||
+      environmentSwitchToken !== initialContext.environmentSwitchToken ||
+      portalRole !== initialContext.portalRole
+    ) {
+      onClose();
+    }
+  }, [activeEnvironmentId, environmentSwitchToken, portalRole, initialContext, onClose]);
 
   useEffect(() => {
     if (file && !isEditing) {

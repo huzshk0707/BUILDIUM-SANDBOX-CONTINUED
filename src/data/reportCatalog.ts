@@ -54,10 +54,10 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     slug: 'cash-flow-statement-consolidated',
     title: 'Cash flow statement consolidated',
     description:
-      'Total changes in cash by for selected properties during a specified time frame.',
+      'Total changes in cash across selected properties during a specified time frame (Sandbox-only).',
     category: 'Financial',
     isFavorite: false,
-    isImplemented: false,
+    isImplemented: true,
   },
   {
     id: 'rep-rental-owner-statement',
@@ -82,10 +82,10 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     id: 'rep-unpaid-bills-vendor',
     slug: 'unpaid-bills-by-vendor',
     title: 'Unpaid bills by vendor',
-    description: 'Unpaid bills and unused credits by vendor as of a specific date.',
+    description: 'Unpaid bills and aging by vendor as of a specific date (Sandbox-only).',
     category: 'Financial',
     isFavorite: false,
-    isImplemented: false,
+    isImplemented: true,
   },
   {
     id: 'rep-delinquent-tenants',

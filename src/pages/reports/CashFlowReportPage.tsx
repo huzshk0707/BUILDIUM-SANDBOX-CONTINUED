@@ -17,8 +17,8 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
-import { downloadBinaryFile, generatePdfBytes } from '../../utils/pdfZipGenerator';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 const DATE_RANGE_OPTIONS: CashFlowDateRangeOption[] = [
   'Year to Date',
@@ -127,29 +127,26 @@ export const CashFlowReportPage: React.FC = () => {
 
   const handleExport = (format: ReportExportFormat) => {
     if (!result || !result.hasResults) return;
-    const headers = ['Line Item', result.periodLabel];
-    const rows = [
-      ['Net Income', result.netIncome.toFixed(2)],
-      ['Net cash provided - Operating activities', result.netCashOperating.toFixed(2)],
-      ['Net increase (decrease) in cash', result.netIncreaseInCash.toFixed(2)],
-      ['Cash as of period start', result.cashPeriodStart.toFixed(2)],
-      ['Cash as of period end', result.cashPeriodEnd.toFixed(2)],
-    ];
-    if (format === 'csv') {
-      downloadCsvReport('cash-flow-statement.csv', headers, rows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport('cash-flow-statement.xlsx', 'Cash Flow Statement', headers, rows);
-    } else {
-      const bytes = generatePdfBytes([
-        {
-          title: 'Cash flow statement',
-          subtitle: `${result.propertyName} | ${result.fromDate} - ${result.toDate} | ${basis} basis`,
-          headerCompany: reportSettings.accountName || 'Buildium Training Sandbox',
-          lines: rows.map(([label, val]) => `${label}: $${val}`),
-        },
-      ]);
-      downloadBinaryFile(bytes, 'cash-flow-statement.pdf', 'application/pdf');
-    }
+    void exportFinancialReport(format, {
+      fileBaseName: `cash-flow-statement-${basis.toLowerCase()}`,
+      reportName: 'Cash flow statement',
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: result.propertyName },
+        { label: 'Units', value: unitTriggerLabel },
+        { label: 'Period', value: `${result.fromDate} - ${result.toDate} (${dateRange})` },
+        { label: 'Basis', value: basis },
+      ],
+      reportMessage,
+      headers: ['Line Item', result.periodLabel],
+      rows: [
+        ['Net Income', result.netIncome.toFixed(2)],
+        ['Net cash provided - Operating activities', result.netCashOperating.toFixed(2)],
+        ['Net increase (decrease) in cash', result.netIncreaseInCash.toFixed(2)],
+        ['Cash as of period start', result.cashPeriodStart.toFixed(2)],
+      ],
+      totalsRows: [['Cash as of period end', result.cashPeriodEnd.toFixed(2)]],
+    });
   };
 
   return (

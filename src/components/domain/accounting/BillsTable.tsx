@@ -1,5 +1,5 @@
 import React from 'react';
-import { MoreHorizontal, Sparkles } from 'lucide-react';
+import { MoreHorizontal, Paperclip, Sparkles } from 'lucide-react';
 import type { Vendor, VendorBill } from '../../../types/domain';
 import { DataTable, type TableColumn } from '../../primitives/DataTable';
 import { StatusBadge } from '../../primitives/StatusBadge';
@@ -17,6 +17,7 @@ interface BillsTableProps {
   vendors: Vendor[];
   sortDir: 'asc' | 'desc';
   onToggleSort: () => void;
+  onInspectBill?: (billId: string) => void;
 }
 
 export const BillsTable: React.FC<BillsTableProps> = ({
@@ -24,6 +25,7 @@ export const BillsTable: React.FC<BillsTableProps> = ({
   vendors,
   sortDir,
   onToggleSort,
+  onInspectBill,
 }) => {
   const vendorNameById = new Map(vendors.map((v) => [v.id, v.name]));
 
@@ -106,7 +108,30 @@ export const BillsTable: React.FC<BillsTableProps> = ({
       key: 'refNo',
       header: 'REF NO.',
       width: '14%',
-      render: (bill) => <span className="text-[#22292f]">{bill.referenceNumber}</span>,
+      render: (bill) => {
+        const attachmentCount = bill.attachments?.length ?? 0;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid={`accounting.bills.table.row.${bill.id}.inspect`}
+              onClick={() => onInspectBill?.(bill.id)}
+              className="font-medium text-[#2974a6] hover:underline"
+            >
+              {bill.referenceNumber || bill.id}
+            </button>
+            {attachmentCount > 0 && (
+              <span
+                data-testid={`accounting.bills.table.row.${bill.id}.attachment-count`}
+                className="inline-flex items-center gap-0.5 rounded-[3px] border border-[#c7dce9] bg-[#eef6fb] px-1.5 py-0.5 text-[10.5px] font-medium text-[#2974a6]"
+              >
+                <Paperclip className="h-3 w-3" />
+                {attachmentCount}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'amount',
@@ -137,6 +162,7 @@ export const BillsTable: React.FC<BillsTableProps> = ({
               <button
                 type="button"
                 aria-label={`Actions for bill ${bill.referenceNumber || bill.id}`}
+                data-testid={`accounting.bills.table.row.${bill.id}.actions`}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggle();
@@ -146,7 +172,13 @@ export const BillsTable: React.FC<BillsTableProps> = ({
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
             )}
-            items={[]}
+            items={[
+              {
+                label: 'View details & attachments',
+                testId: `accounting.bills.table.row.${bill.id}.action.view`,
+                onClick: () => onInspectBill?.(bill.id),
+              },
+            ]}
           />
         </div>
         );

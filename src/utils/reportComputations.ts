@@ -9,6 +9,7 @@ import type {
 } from '../types/domain';
 import { SANDBOX_NOW } from './clock';
 import { isAuthoritativePostingBill } from './billPayments';
+import { computeLeaseChargeBalances } from './arAllocation';
 
 export type CashFlowDateRangeOption =
   | 'Year to Date'
@@ -532,43 +533,43 @@ export function computeDelinquentTenants(
       continue;
     }
 
+    const arSummary = computeLeaseChargeBalances(lease.ledgerEntries, filters.asOfDate);
+    const balance = arSummary.netBalance;
+
+    if (balance <= 0.004) continue;
+
     const entriesAsOf = lease.ledgerEntries.filter(
       (entry) => diffDays(asOf, parseUsDate(entry.date)) >= 0
     );
-
-    const totalCharges = entriesAsOf
-      .filter((e) => e.type === 'charge')
-      .reduce((sum, e) => sum + Math.abs(e.amount), 0);
-    const totalPayments = entriesAsOf
-      .filter((e) => e.type === 'payment')
-      .reduce((sum, e) => sum + Math.abs(e.amount), 0);
-    const balance = Math.round((totalCharges - totalPayments) * 100) / 100;
-
-    if (balance <= 0) continue;
-
-    const charges = entriesAsOf
-      .filter((e) => e.type === 'charge')
-      .sort((a, b) => parseUsDate(a.date).getTime() - parseUsDate(b.date).getTime());
     const payments = entriesAsOf
       .filter((e) => e.type === 'payment')
       .sort((a, b) => parseUsDate(b.date).getTime() - parseUsDate(a.date).getTime());
-
-    const referenceCharge = charges[charges.length - 1];
-    const daysPastDue = referenceCharge ? Math.max(0, diffDays(asOf, parseUsDate(referenceCharge.date))) : 0;
 
     let days0To30 = 0;
     let days31To60 = 0;
     let days61To90 = 0;
     let days91Plus = 0;
 
-    if (daysPastDue <= 30) {
-      days0To30 = balance;
-    } else if (daysPastDue <= 60) {
-      days31To60 = balance;
-    } else if (daysPastDue <= 90) {
-      days61To90 = balance;
-    } else {
-      days91Plus = balance;
+    // Age each open charge by its own date; deduct any unapplied credit from oldest open charges
+    let unappliedToOffset = arSummary.totalUnappliedAmount;
+    for (const charge of arSummary.openCharges) {
+      let amt = charge.remainingBalance;
+      if (unappliedToOffset > 0.004) {
+        const offset = Math.min(amt, unappliedToOffset);
+        amt = Math.round((amt - offset) * 100) / 100;
+        unappliedToOffset = Math.round((unappliedToOffset - offset) * 100) / 100;
+      }
+      if (amt <= 0.004) continue;
+      const daysPastDue = Math.max(0, diffDays(asOf, parseUsDate(charge.date)));
+      if (daysPastDue <= 30) {
+        days0To30 = Math.round((days0To30 + amt) * 100) / 100;
+      } else if (daysPastDue <= 60) {
+        days31To60 = Math.round((days31To60 + amt) * 100) / 100;
+      } else if (daysPastDue <= 90) {
+        days61To90 = Math.round((days61To90 + amt) * 100) / 100;
+      } else {
+        days91Plus = Math.round((days91Plus + amt) * 100) / 100;
+      }
     }
 
     const lastPayment = payments[0] ?? null;

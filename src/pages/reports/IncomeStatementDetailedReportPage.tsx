@@ -12,8 +12,8 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
-import { downloadBinaryFile, generatePdfBytes } from '../../utils/pdfZipGenerator';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const IncomeStatementDetailedReportPage: React.FC = () => {
   const properties = useAppStore((s) => s.properties);
@@ -53,57 +53,37 @@ export const IncomeStatementDetailedReportPage: React.FC = () => {
 
   const handleExport = (format: ReportExportFormat) => {
     if (!result) return;
-    const headers = ['Section', 'Account', 'Date', 'Unit', 'Payer/Payee', 'Memo', 'Amount'];
     const allLines = [
       ...result.incomeGroups.flatMap((g) => g.lines),
       ...result.expenseGroups.flatMap((g) => g.lines),
     ];
-    const rows = allLines.map((l) => [
-      l.section === 'income' ? 'Income' : 'Expense',
-      l.accountName,
-      l.date,
-      l.unitLabel,
-      l.payerOrPayee,
-      l.memo,
-      l.amount.toFixed(2),
-    ]);
-    rows.push(['Summary', 'Total Income', '', '', '', '', result.totalIncome.toFixed(2)]);
-    rows.push(['Summary', 'Total Expense', '', '', '', '', result.totalExpense.toFixed(2)]);
-    rows.push(['Summary', 'Net Income', '', '', '', '', result.netIncome.toFixed(2)]);
 
-    if (format === 'csv') {
-      downloadCsvReport(`income-statement-detailed-${basis.toLowerCase()}.csv`, headers, rows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport(
-        `income-statement-detailed-${basis.toLowerCase()}.xlsx`,
-        `Income Statement Detailed (${basis})`,
-        headers,
-        rows
-      );
-    } else {
-      const pdfBytes = generatePdfBytes([
-        {
-          title: `Income statement detailed (${basis} basis)`,
-          subtitle: `${result.propertyLabel} | ${result.fromDate} - ${result.toDate}`,
-          headerCompany: reportSettings.accountName || 'Buildium Training Sandbox',
-          lines: [
-            ...allLines.map(
-              (l) =>
-                `${l.date} | ${l.accountName} | ${l.unitLabel} | ${l.memo} | ${formatCurrency(l.amount)}`
-            ),
-            '',
-            `Total Income: ${formatCurrency(result.totalIncome)}`,
-            `Total Expense: ${formatCurrency(result.totalExpense)}`,
-            `Net Income: ${formatCurrency(result.netIncome)}`,
-          ],
-        },
-      ]);
-      downloadBinaryFile(
-        pdfBytes,
-        `income-statement-detailed-${basis.toLowerCase()}.pdf`,
-        'application/pdf'
-      );
-    }
+    void exportFinancialReport(format, {
+      fileBaseName: `income-statement-detailed-${basis.toLowerCase()}`,
+      reportName: `Income statement detailed (${basis} basis)`,
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: result.propertyLabel },
+        { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
+        { label: 'Accounting Basis', value: basis },
+      ],
+      reportMessage,
+      headers: ['Section', 'Account', 'Date', 'Unit', 'Payer/Payee', 'Memo', 'Amount'],
+      rows: allLines.map((l) => [
+        l.section === 'income' ? 'Income' : 'Expense',
+        l.accountName,
+        l.date,
+        l.unitLabel,
+        l.payerOrPayee,
+        l.memo,
+        l.amount.toFixed(2),
+      ]),
+      totalsRows: [
+        ['Summary', 'Total Income', '', '', '', '', result.totalIncome.toFixed(2)],
+        ['Summary', 'Total Expense', '', '', '', '', result.totalExpense.toFixed(2)],
+        ['Summary', 'Net Income', '', '', '', '', result.netIncome.toFixed(2)],
+      ],
+    });
   };
 
   return (

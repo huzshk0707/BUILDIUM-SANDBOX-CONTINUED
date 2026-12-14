@@ -5,13 +5,16 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudUpload,
+  FileText,
   Info,
+  Paperclip,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../../store/useAppStore';
 import { usePracticeStore } from '../../../store/usePracticeStore';
-import type { BillLineItem, VendorBill } from '../../../types/domain';
+import type { BillAttachment, BillLineItem, VendorBill } from '../../../types/domain';
 import { Checkbox, DateInput, TextInput } from '../../primitives/FormControls';
 import { Tooltip } from '../../primitives/Tooltip';
 import { AlertBanner } from '../../primitives/AlertBanner';
@@ -22,6 +25,13 @@ import {
   getNextBillNumber,
   isBillOverdue,
 } from '../../../utils/accounting';
+import {
+  MAX_BILL_ATTACHMENTS,
+  persistBillAttachmentBytes,
+  validateBillAttachmentCandidate,
+} from '../../../utils/billAttachments';
+import { deleteArtifactBytes, formatExactFileSize } from '../../../utils/documentBlobStore';
+import { captureAsyncAccessContext, isAsyncAccessContextValid } from '../../../utils/roleIsolation';
 
 interface RecordBillModalProps {
   onClose: () => void;
@@ -35,6 +45,14 @@ interface BillLineDraft {
   accountId: string;
   description: string;
   amount: string;
+}
+
+interface StagedBillAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  sizeBytes: number;
 }
 
 function createBlankLine(index: number): BillLineDraft {
@@ -85,9 +103,14 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
     createBlankLine(2),
   ]);
   const [error, setError] = useState<string | null>(null);
+  const [stagedFiles, setStagedFiles] = useState<StagedBillAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const vendorBoxRef = useRef<HTMLDivElement>(null);
   const vendorInputRef = useRef<HTMLInputElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const suppressDropdownOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -166,6 +189,38 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
     setLines((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
   };
 
+  const handleStageFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setAttachmentError(null);
+    const additions: StagedBillAttachment[] = [];
+    let currentCount = stagedFiles.length;
+
+    for (const file of Array.from(fileList)) {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const check = validateBillAttachmentCandidate(file.name, bytes, currentCount);
+      if (!check.ok) {
+        setAttachmentError(check.error);
+        break;
+      }
+      additions.push({
+        id: `staged-bill-att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        bytes,
+        sizeBytes: bytes.byteLength,
+      });
+      currentCount += 1;
+    }
+
+    if (additions.length > 0) {
+      setStagedFiles((prev) => [...prev, ...additions]);
+    }
+    if (attachmentInputRef.current) {
+      attachmentInputRef.current.value = '';
+    }
+  };
+
   const resetForm = () => {
     setDate(today);
     setDueDate(today);
@@ -176,10 +231,13 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
     setMemo('');
     setApplyMarkups(false);
     setLines([createBlankLine(0), createBlankLine(1), createBlankLine(2)]);
+    setStagedFiles([]);
+    setAttachmentError(null);
     setError(null);
   };
 
-  const handleSave = (mode: 'save' | 'save-view' | 'save-another') => {
+  const handleSave = async (mode: 'save' | 'save-view' | 'save-another') => {
+    if (isSaving) return;
     if (!date.trim()) {
       setError('Date is required.');
       return;
@@ -198,6 +256,7 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
     }
 
     const nextNum = getNextBillNumber(vendorBills);
+    const billId = `bill-${nextNum}`;
     const billLineItems: BillLineItem[] = validLines.map((row, idx) => ({
       id: `li-${nextNum}-${idx + 1}`,
       propertyId: row.propertyId,
@@ -210,8 +269,61 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
     const computedTotal =
       Math.round(billLineItems.reduce((sum, li) => sum + li.amount, 0) * 100) / 100;
 
+    let persistedAttachments: BillAttachment[] | undefined;
+
+    if (stagedFiles.length > 0) {
+      setIsSaving(true);
+      setError(null);
+      setAttachmentError(null);
+      const ctx = captureAsyncAccessContext(useAppStore.getState());
+      const writtenArtifactIds: string[] = [];
+
+      try {
+        if (ctx.portalRole !== 'staff') {
+          throw new Error('Bill attachments can only be saved in Staff View.');
+        }
+        const savedList: BillAttachment[] = [];
+        for (const staged of stagedFiles) {
+          const saved = await persistBillAttachmentBytes({
+            billId,
+            fileName: staged.fileName,
+            bytes: staged.bytes,
+            mimeType: staged.mimeType,
+            environmentId: ctx.environmentId,
+            propertyId: billLineItems[0]?.propertyId ?? null,
+            unitId: billLineItems[0]?.unitId ?? null,
+            uploadedAt: date.trim(),
+          });
+          writtenArtifactIds.push(saved.artifactId);
+          savedList.push(saved);
+        }
+
+        if (!isAsyncAccessContextValid(ctx, useAppStore.getState())) {
+          for (const artifactId of writtenArtifactIds) {
+            await deleteArtifactBytes(artifactId, ctx.environmentId);
+          }
+          setError('Environment or role changed during attachment upload. Bill was not saved.');
+          setIsSaving(false);
+          return;
+        }
+        persistedAttachments = savedList;
+      } catch (err) {
+        for (const artifactId of writtenArtifactIds) {
+          await deleteArtifactBytes(artifactId, ctx.environmentId);
+        }
+        const message =
+          err instanceof Error ? err.message : 'Failed to durably save bill attachments.';
+        setAttachmentError(message);
+        setError(message);
+        setIsSaving(false);
+        return;
+      } finally {
+        setIsSaving(false);
+      }
+    }
+
     const newBill: VendorBill = {
-      id: `bill-${nextNum}`,
+      id: billId,
       date: date.trim(),
       dueDate: dueDate.trim(),
       vendorId: resolvedVendorId,
@@ -222,6 +334,9 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
       hasAlert: false,
       lineItems: billLineItems,
       totalAmount: computedTotal,
+      ...(persistedAttachments && persistedAttachments.length > 0
+        ? { attachments: persistedAttachments }
+        : {}),
     };
 
     addVendorBill(newBill);
@@ -271,23 +386,115 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
           </button>
 
           {!leftCollapsed && (
-            <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#e6edf2] text-[#5b7185]">
-                <CloudUpload className="h-6 w-6" />
-              </div>
-              <h3 className="text-[14px] font-semibold text-[#22292f]">
-                Upload and view your attachment here!
-              </h3>
-              <p className="mt-1.5 text-[12px] text-[#6d7a87]">
-                Limited to 10 files. Max file size is 20MB.
-              </p>
+            <div className="flex flex-1 flex-col overflow-y-auto px-5 py-10">
+              <div className="flex flex-col items-center text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#e6edf2] text-[#5b7185]">
+                  <CloudUpload className="h-6 w-6" />
+                </div>
+                <h3 className="text-[14px] font-semibold text-[#22292f]">
+                  Upload and view your attachment here!
+                </h3>
+                <p className="mt-1.5 text-[12px] text-[#6d7a87]">
+                  Limited to {MAX_BILL_ATTACHMENTS} files. Max file size is 20MB.
+                </p>
 
-              <div className="mt-5 flex h-[120px] w-full items-center justify-center rounded-[4px] border border-dashed border-[#b6c2cc] bg-white px-4 text-[13px] text-[#6d7a87]">
-                <span>
-                  Drag &amp; drop files here or{' '}
-                  <span className="cursor-pointer text-[#66b376] underline">browse</span>
-                </span>
+                <div
+                  data-testid="accounting.bill-modal.attachment-dropzone"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(true);
+                  }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(false);
+                    void handleStageFiles(e.dataTransfer.files);
+                  }}
+                  className={`mt-5 flex h-[112px] w-full flex-col items-center justify-center rounded-[4px] border border-dashed px-4 text-[13px] text-[#6d7a87] transition-colors ${
+                    isDragOver
+                      ? 'border-[#66b376] bg-[#f0f9f2]'
+                      : 'border-[#b6c2cc] bg-white'
+                  }`}
+                >
+                  <span>
+                    Drag &amp; drop files here or{' '}
+                    <button
+                      type="button"
+                      data-testid="accounting.bill-modal.attachment-browse"
+                      disabled={isSaving}
+                      onClick={() => attachmentInputRef.current?.click()}
+                      className="cursor-pointer font-medium text-[#66b376] underline hover:text-[#4c965c]"
+                    >
+                      browse
+                    </button>
+                  </span>
+                  <input
+                    ref={attachmentInputRef}
+                    type="file"
+                    multiple
+                    data-testid="accounting.bill-modal.input.attachments"
+                    onChange={(e) => {
+                      void handleStageFiles(e.target.files);
+                    }}
+                    className="sr-only"
+                  />
+                </div>
               </div>
+
+              {attachmentError && (
+                <div
+                  data-testid="accounting.bill-modal.attachment-error"
+                  className="mt-3 rounded-[4px] border border-[#f2c4bc] bg-[#fdf2f0] px-3 py-2 text-left text-[12px] text-[#b42c17]"
+                >
+                  {attachmentError}
+                </div>
+              )}
+
+              {stagedFiles.length > 0 && (
+                <div
+                  data-testid="accounting.bill-modal.staged-attachments"
+                  className="mt-4 space-y-2 text-left"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#5c6873] uppercase">
+                    <span className="inline-flex items-center gap-1">
+                      <Paperclip className="h-3.5 w-3.5" />
+                      Staged files ({stagedFiles.length}/{MAX_BILL_ATTACHMENTS})
+                    </span>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {stagedFiles.map((file) => (
+                      <li
+                        key={file.id}
+                        data-testid={`accounting.bill-modal.staged-file.${file.fileName}`}
+                        className="flex items-center justify-between gap-2 rounded-[4px] border border-[#dce1e6] bg-white px-2.5 py-2 text-[12px]"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-4 w-4 shrink-0 text-[#2974a6]" />
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-[#22292f]">
+                              {file.fileName}
+                            </div>
+                            <div className="text-[11px] text-[#6d7a87]">
+                              {formatExactFileSize(file.sizeBytes)} · Persisted on Save
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          aria-label={`Remove ${file.fileName}`}
+                          onClick={() =>
+                            setStagedFiles((prev) => prev.filter((f) => f.id !== file.id))
+                          }
+                          className="rounded p-1 text-[#8996a3] hover:bg-[#f2f5f7] hover:text-[#c93018]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </aside>
@@ -299,10 +506,11 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
             <h2 className="text-[17px] font-semibold text-[#22292f]">Record bill</h2>
             <button
               type="button"
+              disabled={isSaving}
               aria-label="Close Record bill"
               data-testid="accounting.bill-modal.action.close"
               onClick={onClose}
-              className="rounded-[4px] p-1.5 text-[#7a8793] transition-colors hover:bg-[#e7ecf0] hover:text-[#22292f]"
+              className="rounded-[4px] p-1.5 text-[#7a8793] transition-colors hover:bg-[#e7ecf0] hover:text-[#22292f] disabled:opacity-50"
             >
               <X className="h-5 w-5" />
             </button>
@@ -644,27 +852,30 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
       >
         <button
           type="button"
+          disabled={isSaving}
           data-testid="accounting.bill-modal.action.save"
-          onClick={() => handleSave('save')}
-          className="h-[38px] rounded-[4px] bg-[#66b376] px-6 text-[13px] font-medium text-white transition-colors hover:bg-[#56a366]"
+          onClick={() => void handleSave('save')}
+          className="h-[38px] rounded-[4px] bg-[#66b376] px-6 text-[13px] font-medium text-white transition-colors hover:bg-[#56a366] disabled:opacity-60"
         >
-          Save
+          {isSaving ? 'Saving...' : 'Save'}
         </button>
 
         <button
           type="button"
+          disabled={isSaving}
           data-testid="accounting.bill-modal.action.save-view"
-          onClick={() => handleSave('save-view')}
-          className="h-[38px] rounded-[4px] bg-white px-4 text-[13px] font-medium text-[#22292f] transition-colors hover:bg-[#edf1f4]"
+          onClick={() => void handleSave('save-view')}
+          className="h-[38px] rounded-[4px] bg-white px-4 text-[13px] font-medium text-[#22292f] transition-colors hover:bg-[#edf1f4] disabled:opacity-60"
         >
           Save &amp; View
         </button>
 
         <button
           type="button"
+          disabled={isSaving}
           data-testid="accounting.bill-modal.action.save-add-another"
-          onClick={() => handleSave('save-another')}
-          className="h-[38px] rounded-[4px] bg-white px-4 text-[13px] font-medium text-[#22292f] transition-colors hover:bg-[#edf1f4]"
+          onClick={() => void handleSave('save-another')}
+          className="h-[38px] rounded-[4px] bg-white px-4 text-[13px] font-medium text-[#22292f] transition-colors hover:bg-[#edf1f4] disabled:opacity-60"
         >
           Save &amp; Add another
         </button>
@@ -680,9 +891,10 @@ export const RecordBillModal: React.FC<RecordBillModalProps> = ({
 
         <button
           type="button"
+          disabled={isSaving}
           data-testid="accounting.bill-modal.action.cancel"
           onClick={onClose}
-          className="px-3 py-2 text-[13px] font-semibold text-white transition-colors hover:text-[#bfd0de]"
+          className="px-3 py-2 text-[13px] font-semibold text-white transition-colors hover:text-[#bfd0de] disabled:opacity-60"
         >
           Cancel
         </button>

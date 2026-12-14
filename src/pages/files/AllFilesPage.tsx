@@ -13,6 +13,10 @@ import {
   deleteArtifactBytes,
   loadAndVerifyArtifactBytes,
 } from '../../utils/documentBlobStore';
+import {
+  captureAsyncAccessContext,
+  isAsyncAccessContextValid,
+} from '../../utils/roleIsolation';
 import { downloadBinaryFile } from '../../utils/pdfZipGenerator';
 import { formatMatchCount } from '../../utils/formatters';
 
@@ -67,13 +71,20 @@ export const AllFilesPage: React.FC = () => {
       );
       return;
     }
-    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
       file.title ?? file.fileName,
-      capturedEnvId
+      capturedContext.environmentId
     );
+    const latest = useAppStore.getState();
+    if (
+      !isAsyncAccessContextValid(capturedContext, latest) ||
+      !latest.propertyFiles.some((f) => f.id === file.id)
+    ) {
+      return;
+    }
     if (!verified.ok) {
       setErrorMessage(verified.error);
       return;
@@ -94,13 +105,20 @@ export const AllFilesPage: React.FC = () => {
       );
       return;
     }
-    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
       file.title ?? file.fileName,
-      capturedEnvId
+      capturedContext.environmentId
     );
+    const latest = useAppStore.getState();
+    if (
+      !isAsyncAccessContextValid(capturedContext, latest) ||
+      !latest.propertyFiles.some((f) => f.id === file.id)
+    ) {
+      return;
+    }
     if (!verified.ok) {
       setErrorMessage(verified.error);
       return;

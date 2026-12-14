@@ -156,19 +156,48 @@ test.describe('Phase 6 — Communication, Files & eSignatures, Resident Center, 
     });
     page.on('pageerror', (err) => consoleErrors.push(err.message));
 
-    // Upload TRAINING-FILES-014.txt on Sample property so it appears in All files
-    await page.goto('/rentals/properties/prop-sample');
+    // Create documented Juniper Workshop [TRAINING] fixture and upload TRAINING-FILES-014.txt
+    await page.goto('/rentals/properties/new');
+    await page.getByTestId('rentals.add-property.input.name').fill('Juniper Workshop [TRAINING]');
+    await page.getByTestId('rentals.add-property.input.street').fill('250 Juniper Lane');
+    await page.getByTestId('rentals.add-property.input.city').fill('Boston');
+    await page.getByTestId('rentals.add-property.input.state').fill('MA');
+    await page.getByTestId('rentals.add-property.input.zip').fill('02116');
+    await page.getByTestId('rentals.add-property.action.save').click();
+    await expect(page).toHaveURL(/\/rentals\/properties\/prop-/);
+
     await page.getByRole('tab', { name: 'Files' }).click();
     await page.getByTestId('rentals.property.files.action.upload').click();
+    await expect(page.getByTestId('files.upload-modal')).toBeVisible();
     await page.getByTestId('files.upload-modal.file-input').setInputFiles(SAMPLE_FILE_014);
     await page.getByTestId('files.upload-modal.action.save').click();
 
-    // Open All files and click TRAINING-FILES-014.txt to open File Details Viewer
+    // Wait for durable IndexedDB persistence + metadata registration + modal close BEFORE navigating
+    await expect(page.getByTestId('files.upload-modal')).toBeHidden();
+    await expect(page.getByTestId('rentals.property.files.list')).toContainText(
+      'TRAINING-FILES-014.txt'
+    );
+
+    // Open All files and confirm the same record is listed for Juniper Workshop [TRAINING]
     await page.goto('/files/all');
+    await expect(page.getByTestId('files.all-files.table')).toContainText('TRAINING-FILES-014.txt');
+    await expect(page.getByTestId('files.all-files.table')).toContainText(
+      'Juniper Workshop [TRAINING]'
+    );
+
+    // Reload browser and confirm durable bytes & exact SHA-256 survive full reload
+    await page.reload();
     await expect(page.getByTestId('files.all-files.table')).toContainText('TRAINING-FILES-014.txt');
     await page.locator('[data-testid$=".title"]', { hasText: 'TRAINING-FILES-014.txt' }).click();
 
     await expect(page.getByTestId('files.view-modal')).toBeVisible();
+    await expect(page.getByTestId('files.view-modal.content')).toContainText(
+      '[TRAINING] Property file verification'
+    );
+    await expect(page.getByTestId('files.view-modal.content')).toContainText(
+      'Reference: FILES-014'
+    );
+    await expect(page.getByTestId('files.details.sha256')).toContainText('78cced8ce7b45674');
     await expect(page.getByTestId('files.details.value.category')).toContainText('Uncategorized');
     // Both sharing switches are Off by default
     await expect(page.getByTestId('files.details.share.owners')).toHaveAttribute(
@@ -204,6 +233,7 @@ test.describe('Phase 6 — Communication, Files & eSignatures, Resident Center, 
     });
     await page.getByTestId('files.details.action.cancel').click();
     await expect(page.getByTestId('files.details.value.category')).toContainText('Uncategorized');
+    await expect(page.getByTestId('files.details.sha256')).toContainText('78cced8ce7b45674');
     await page.getByTestId('files.details.action.close').click();
 
     // Navigate to Files > eSignature documents and verify all 5 tabs & offline boundaries

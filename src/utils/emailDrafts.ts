@@ -5,7 +5,7 @@ import type {
   Property,
   PropertyFile,
 } from '../types/domain';
-import { formatExactFileSize } from './documentBlobStore';
+import { formatExactFileSize, loadAndVerifyArtifactBytes } from './documentBlobStore';
 
 /**
  * Exact 7 Buildium File Categories verified in Lesson 18 screenshot 05-edit-category-dropdown.png
@@ -133,7 +133,121 @@ export function validateEmailAttachmentCandidate(file: PropertyFile): {
       error: `"${file.fileName}" has no durable binary artifact reference and cannot be attached.`,
     };
   }
+  if (!file.sha256) {
+    return {
+      ok: false,
+      error: `"${file.fileName}" is missing its integrity SHA-256 digest and cannot be attached.`,
+    };
+  }
   return { ok: true };
+}
+
+export interface EmailAttachmentScopeOptions {
+  activeEnvironmentId: string;
+  portalRole?: 'staff' | 'owner' | 'resident';
+  validPropertyIds?: ReadonlySet<string>;
+}
+
+/**
+ * Verifies actual durable binary bytes and SHA-256 digest in IndexedDB BEFORE
+ * attaching a Buildium file to an email draft (Phase 6.1 integrity gate).
+ * Blocks metadata-only records, missing binary artifacts, corrupted/hash-mismatched
+ * artifacts, cross-environment files, and out-of-scope files.
+ */
+export async function verifyEmailAttachmentCandidateBytes(
+  file: PropertyFile,
+  sourceEnvironmentId: string,
+  options: EmailAttachmentScopeOptions
+): Promise<{ ok: true; attachment: EmailDraftAttachment } | { ok: false; error: string }> {
+  const metaCheck = validateEmailAttachmentCandidate(file);
+  if (!metaCheck.ok) {
+    return { ok: false, error: metaCheck.error ?? 'File cannot be attached.' };
+  }
+
+  if (options.portalRole && options.portalRole !== 'staff') {
+    return {
+      ok: false,
+      error: `Attachment blocked: email composition is only authorized in Staff View (active role: ${options.portalRole}).`,
+    };
+  }
+
+  if (sourceEnvironmentId !== options.activeEnvironmentId) {
+    return {
+      ok: false,
+      error: `Attachment blocked: "${file.fileName}" belongs to environment "${sourceEnvironmentId}", not active environment "${options.activeEnvironmentId}".`,
+    };
+  }
+
+  if (
+    file.propertyId &&
+    options.validPropertyIds &&
+    !options.validPropertyIds.has(file.propertyId)
+  ) {
+    return {
+      ok: false,
+      error: `Attachment blocked: "${file.fileName}" references a property outside the active environment scope.`,
+    };
+  }
+
+  const verified = await loadAndVerifyArtifactBytes(
+    file.artifactId,
+    file.sha256,
+    file.title || file.fileName,
+    sourceEnvironmentId
+  );
+  if (!verified.ok) {
+    return {
+      ok: false,
+      error: `Cannot attach "${file.fileName}": ${verified.error}`,
+    };
+  }
+
+  const sizeBytes = verified.bytes.byteLength;
+  return {
+    ok: true,
+    attachment: {
+      id: `att-${file.id}`,
+      fileId: file.id,
+      artifactId: file.artifactId!,
+      environmentId: sourceEnvironmentId,
+      fileName: file.fileName,
+      title: file.title || file.fileName,
+      category: file.category || 'Uncategorized',
+      locationType: file.locationType ?? (file.propertyId ? 'Rental' : 'Account'),
+      propertyId: file.propertyId,
+      sizeBytes,
+      sizeLabel: formatExactFileSize(sizeBytes),
+      sha256: verified.sha256,
+      mimeType: file.mimeType || 'application/octet-stream',
+      source: 'buildium',
+      sourceDeleted: false,
+    },
+  };
+}
+
+/**
+ * When a source PropertyFile is deleted, preserve any draft's attachment metadata
+ * with an explicit `sourceDeleted: true` unavailable marker instead of silently
+ * replacing bytes or hiding the broken reference.
+ */
+export function markDeletedSourceAttachmentsInDrafts(
+  drafts: EmailDraft[],
+  deletedFileId: string
+): EmailDraft[] {
+  let changed = false;
+  const next = drafts.map((draft) => {
+    if (!draft.attachments.some((att) => att.fileId === deletedFileId && !att.sourceDeleted)) {
+      return draft;
+    }
+    changed = true;
+    return {
+      ...draft,
+      attachments: draft.attachments.map((att) =>
+        att.fileId === deletedFileId ? { ...att, sourceDeleted: true } : att
+      ),
+    };
+  });
+  return changed ? next : drafts;
 }
 
 export function buildEmailDraftAttachmentFromPropertyFile(
@@ -162,6 +276,7 @@ export function buildEmailDraftAttachmentFromPropertyFile(
       sha256: file.sha256,
       mimeType: file.mimeType || 'application/octet-stream',
       source: 'buildium',
+      sourceDeleted: false,
     },
   };
 }

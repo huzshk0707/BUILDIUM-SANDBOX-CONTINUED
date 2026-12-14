@@ -34,10 +34,15 @@ import { BankAccountTransactionsPage } from '../pages/accounting/BankAccountTran
 import { BankAccountReconciliationsPage } from '../pages/accounting/BankAccountReconciliationsPage';
 import { BillsPage } from '../pages/accounting/BillsPage';
 import { PayBillsByCheckPage } from '../pages/accounting/PayBillsByCheckPage';
+import { GeneralLedgerPage } from '../pages/accounting/GeneralLedgerPage';
+import { ChartOfAccountsPage } from '../pages/accounting/ChartOfAccountsPage';
+import { AccountingPreviewSectionPage } from '../pages/accounting/AccountingPreviewSectionPage';
 import { ReportsCatalogPage } from '../pages/reports/ReportsCatalogPage';
 import { RentRollReportPage } from '../pages/reports/RentRollReportPage';
 import { CashFlowReportPage } from '../pages/reports/CashFlowReportPage';
+import { CashFlowConsolidatedReportPage } from '../pages/reports/CashFlowConsolidatedReportPage';
 import { UnpaidBillsReportPage } from '../pages/reports/UnpaidBillsReportPage';
+import { UnpaidBillsByVendorReportPage } from '../pages/reports/UnpaidBillsByVendorReportPage';
 import { DelinquentTenantsReportPage } from '../pages/reports/DelinquentTenantsReportPage';
 import { IncomeStatementDetailedReportPage } from '../pages/reports/IncomeStatementDetailedReportPage';
 import { BalanceSheetReportPage } from '../pages/reports/BalanceSheetReportPage';
@@ -100,6 +105,27 @@ const LeasingIndexRedirect: React.FC = () =>
 
 const BillsIndexRedirect: React.FC = () =>
   React.createElement(Navigate, { to: '/accounting/bills/unpaid', replace: true });
+
+const AccountingIndexRedirect: React.FC = () =>
+  React.createElement(Navigate, { to: '/accounting/financials', replace: true });
+
+const AccountingFinancialsRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: 'financials' });
+
+const AccountingRecurringRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: 'recurring-transactions' });
+
+const AccountingEftApprovalsRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: 'eft-approvals' });
+
+const AccountingBudgetsRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: 'budgets' });
+
+const AccountingCompanyFinancialsRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: 'company-financials' });
+
+const Accounting1099TaxFilingsRoute: React.FC = () =>
+  React.createElement(AccountingPreviewSectionPage, { surface: '1099-tax-filings' });
 
 const OwnerPortalRedirect: React.FC = () =>
   React.createElement(Navigate, { to: '/owner-portal/financials', replace: true });
@@ -226,12 +252,8 @@ const builtEntries: ScreenEntry[] = [
     label: 'Accounting',
     module: 'accounting',
     group: 'sidebar',
-    status: 'placeholder',
-    component: makePlaceholder(
-      'Accounting',
-      'Phase 3',
-      'Use the Accounting submenu for Banking, Bills, and Manual Reconciliations. Unverified accounting submenus remain preview-only until trial screenshots are captured.'
-    ),
+    status: 'built',
+    component: AccountingIndexRedirect,
   },
   {
     path: '/maintenance',
@@ -706,6 +728,70 @@ const builtEntries: ScreenEntry[] = [
     component: BankAccountReconciliationsPage,
     screenshot: 'screenshots/manual-reconciliation/03-cleared.jpg',
   },
+  {
+    path: '/accounting/financials',
+    label: 'Financials',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: AccountingFinancialsRoute,
+  },
+  {
+    path: '/accounting/general-ledger',
+    label: 'General ledger',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: GeneralLedgerPage,
+  },
+  {
+    path: '/accounting/recurring-transactions',
+    label: 'Recurring transactions',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: AccountingRecurringRoute,
+  },
+  {
+    path: '/accounting/eft-approvals',
+    label: 'EFT approvals',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: AccountingEftApprovalsRoute,
+  },
+  {
+    path: '/accounting/budgets',
+    label: 'Budgets',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: AccountingBudgetsRoute,
+  },
+  {
+    path: '/accounting/chart-of-accounts',
+    label: 'Chart of accounts',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: ChartOfAccountsPage,
+  },
+  {
+    path: '/accounting/company-financials',
+    label: 'Company financials',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: AccountingCompanyFinancialsRoute,
+  },
+  {
+    path: '/accounting/1099-tax-filings',
+    label: '1099 tax filings',
+    module: 'accounting',
+    group: 'flyout',
+    status: 'built',
+    component: Accounting1099TaxFilingsRoute,
+  },
 
   // Reports built & placeholder sub-routes
   {
@@ -785,8 +871,8 @@ const builtEntries: ScreenEntry[] = [
     label: 'Cash flow statement consolidated',
     module: 'reports',
     group: 'sub-tab',
-    status: 'placeholder',
-    component: makePlaceholder('Cash flow statement consolidated', 'Phase 6'),
+    status: 'built',
+    component: CashFlowConsolidatedReportPage,
   },
   {
     path: '/reports/unpaid-bills-by-property',
@@ -802,8 +888,8 @@ const builtEntries: ScreenEntry[] = [
     label: 'Unpaid bills by vendor',
     module: 'reports',
     group: 'sub-tab',
-    status: 'placeholder',
-    component: makePlaceholder('Unpaid bills by vendor', 'Phase 6'),
+    status: 'built',
+    component: UnpaidBillsByVendorReportPage,
   },
   {
     path: '/reports/delinquent-tenants',

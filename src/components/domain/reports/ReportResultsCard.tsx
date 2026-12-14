@@ -9,6 +9,7 @@ export interface ReportResultsCardProps {
   detailsTabTestId?: string;
   summaryTabTestId?: string;
   emptyBanner?: React.ReactNode;
+  onPrint?: () => void;
   children?: React.ReactNode;
 }
 
@@ -20,6 +21,7 @@ export const ReportResultsCard: React.FC<ReportResultsCardProps> = ({
   detailsTabTestId,
   summaryTabTestId,
   emptyBanner,
+  onPrint,
   children,
 }) => {
   if (emptyBanner) {
@@ -36,7 +38,7 @@ export const ReportResultsCard: React.FC<ReportResultsCardProps> = ({
         <button
           type="button"
           aria-label="Print report"
-          onClick={() => {}}
+          onClick={() => (onPrint ? onPrint() : window.print())}
           className="rounded p-1 text-[#7a8692] hover:bg-[#f2f5f7] hover:text-[#22292f]"
         >
           <Printer className="h-4 w-4" />

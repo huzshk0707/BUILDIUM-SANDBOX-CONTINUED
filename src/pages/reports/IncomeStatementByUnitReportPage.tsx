@@ -12,8 +12,8 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
-import { downloadBinaryFile, generatePdfBytes } from '../../utils/pdfZipGenerator';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const IncomeStatementByUnitReportPage: React.FC = () => {
   const properties = useAppStore((s) => s.properties);
@@ -57,36 +57,32 @@ export const IncomeStatementByUnitReportPage: React.FC = () => {
 
   const handleExport = (format: ReportExportFormat) => {
     if (!result) return;
-    const headers = ['Account', ...result.columns.map((c) => c.unitLabel), 'Total'];
-    const rows = result.accountRows.map((r) => [
-      r.accountName,
-      ...result.columns.map((c) => (r.valuesByUnit[c.unitId] ?? 0).toFixed(2)),
-      r.rowTotal.toFixed(2),
-    ]);
-    if (format === 'csv') {
-      downloadCsvReport(`income-statement-by-unit-${basis.toLowerCase()}.csv`, headers, rows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport(
-        `income-statement-by-unit-${basis.toLowerCase()}.xlsx`,
-        `Income Statement by Unit (${basis})`,
-        headers,
-        rows
-      );
-    } else {
-      const pdfBytes = generatePdfBytes([
-        {
-          title: `Income statement by unit (${basis} basis)`,
-          subtitle: `${result.propertyLabel} | ${result.fromDate} - ${result.toDate}`,
-          headerCompany: reportSettings.accountName || 'Buildium Training Sandbox',
-          lines: rows.map((r) => r.join(' | ')),
-        },
-      ]);
-      downloadBinaryFile(
-        pdfBytes,
-        `income-statement-by-unit-${basis.toLowerCase()}.pdf`,
-        'application/pdf'
-      );
-    }
+    void exportFinancialReport(format, {
+      fileBaseName: `income-statement-by-unit-${basis.toLowerCase()}`,
+      reportName: `Income statement by unit (${basis} basis)`,
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: result.propertyLabel },
+        { label: 'Unit Filter', value: unitFilter === 'all' ? 'All units' : unitFilter },
+        { label: 'Account Filter', value: accountFilter === 'all' ? 'All accounts' : accountFilter },
+        { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
+        { label: 'Accounting Basis', value: basis },
+      ],
+      reportMessage,
+      headers: ['Account', ...result.columns.map((c) => c.unitLabel), 'Total'],
+      rows: result.accountRows.map((r) => [
+        r.accountName,
+        ...result.columns.map((c) => (r.valuesByUnit[c.unitId] ?? 0).toFixed(2)),
+        r.rowTotal.toFixed(2),
+      ]),
+      totalsRows: [
+        [
+          'Net Income',
+          ...result.columns.map((c) => c.netIncome.toFixed(2)),
+          result.grandNetIncome.toFixed(2),
+        ],
+      ],
+    });
   };
 
   return (

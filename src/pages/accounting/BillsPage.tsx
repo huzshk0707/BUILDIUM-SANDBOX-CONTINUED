@@ -1,6 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Check, ChevronDown, MoreHorizontal, Plus, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Download,
+  FileText,
+  MoreHorizontal,
+  Paperclip,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { PageHeader } from '../../components/primitives/PageHeader';
 import { Button } from '../../components/primitives/Button';
@@ -18,7 +29,16 @@ import { parseUsDate } from '../../utils/ledger';
 import { getExpenseAccountName } from '../../utils/accounting';
 import { computeBillStatus, getBillPayments, getBillRemainingBalance } from '../../utils/billPayments';
 import { formatCurrency, formatMatchCount } from '../../utils/formatters';
-import type { VendorBill } from '../../types/domain';
+import type { BillAttachment } from '../../types/domain';
+import {
+  MAX_BILL_ATTACHMENTS,
+  loadVerifiedBillAttachmentBytes,
+  persistBillAttachmentBytes,
+  validateBillAttachmentCandidate,
+} from '../../utils/billAttachments';
+import { deleteArtifactBytes } from '../../utils/documentBlobStore';
+import { triggerBlobDownload } from '../../utils/reportExport';
+import { captureAsyncAccessContext, isAsyncAccessContextValid } from '../../utils/roleIsolation';
 
 type BillsTabKey = 'unpaid' | 'paid' | 'draft' | 'owner-contributions';
 
@@ -36,6 +56,8 @@ export const BillsPage: React.FC = () => {
   const units = useAppStore((s) => s.units);
   const vendors = useAppStore((s) => s.vendors);
   const vendorBills = useAppStore((s) => s.vendorBills);
+  const addBillAttachments = useAppStore((s) => s.addBillAttachments);
+  const removeBillAttachment = useAppStore((s) => s.removeBillAttachment);
   const bankToastMessage = useAppStore((s) => s.bankToastMessage);
   const setBankToastMessage = useAppStore((s) => s.setBankToastMessage);
 
@@ -60,7 +82,127 @@ export const BillsPage: React.FC = () => {
   const [paidVendorId, setPaidVendorId] = useState<string>('');
   const [showRefFilter, setShowRefFilter] = useState<boolean>(false);
   const [paidRefFilter, setPaidRefFilter] = useState<string>('');
-  const [viewedBill, setViewedBill] = useState<VendorBill | null>(null);
+  const [viewedBillId, setViewedBillId] = useState<string | null>(null);
+  const [billAttachmentBusy, setBillAttachmentBusy] = useState(false);
+  const [billAttachmentError, setBillAttachmentError] = useState<string | null>(null);
+  const [billAttachmentNotice, setBillAttachmentNotice] = useState<string | null>(null);
+  const existingBillFileInputRef = useRef<HTMLInputElement>(null);
+
+  const viewedBill = useMemo(
+    () => (viewedBillId ? vendorBills.find((b) => b.id === viewedBillId) ?? null : null),
+    [viewedBillId, vendorBills]
+  );
+
+  const handleAttachToViewedBill = async (files: FileList | null) => {
+    if (!viewedBill || !files || files.length === 0 || billAttachmentBusy) return;
+    setBillAttachmentBusy(true);
+    setBillAttachmentError(null);
+    setBillAttachmentNotice(null);
+
+    const ctx = captureAsyncAccessContext(useAppStore.getState());
+    const writtenArtifactIds: string[] = [];
+
+    try {
+      if (ctx.portalRole !== 'staff') {
+        throw new Error('Bill attachments can only be added in Staff View.');
+      }
+
+      const existingCount = viewedBill.attachments?.length ?? 0;
+      const persistedList: BillAttachment[] = [];
+      let count = existingCount;
+
+      for (const file of Array.from(files)) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const check = validateBillAttachmentCandidate(file.name, bytes, count);
+        if (!check.ok) {
+          throw new Error(check.error);
+        }
+        const saved = await persistBillAttachmentBytes({
+          billId: viewedBill.id,
+          fileName: file.name,
+          bytes,
+          mimeType: file.type || 'application/octet-stream',
+          environmentId: ctx.environmentId,
+          propertyId: viewedBill.lineItems[0]?.propertyId ?? null,
+          unitId: viewedBill.lineItems[0]?.unitId ?? null,
+        });
+        writtenArtifactIds.push(saved.artifactId);
+        persistedList.push(saved);
+        count += 1;
+      }
+
+      if (!isAsyncAccessContextValid(ctx, useAppStore.getState())) {
+        for (const id of writtenArtifactIds) {
+          await deleteArtifactBytes(id, ctx.environmentId);
+        }
+        throw new Error('Environment or role changed before bill attachment upload finished.');
+      }
+
+      const res = addBillAttachments(viewedBill.id, persistedList, {
+        environmentId: ctx.environmentId as NonNullable<
+          Parameters<typeof addBillAttachments>[2]
+        >['environmentId'],
+        environmentSwitchToken: ctx.environmentSwitchToken,
+      });
+      if (!res.ok) {
+        for (const id of writtenArtifactIds) {
+          await deleteArtifactBytes(id, ctx.environmentId);
+        }
+        throw new Error(res.error ?? 'Failed to register bill attachment metadata.');
+      }
+
+      setBillAttachmentNotice(
+        `Attached ${persistedList.length} verified file${persistedList.length === 1 ? '' : 's'} to bill ${viewedBill.referenceNumber || viewedBill.id} without altering bill accounting or payment status.`
+      );
+    } catch (err) {
+      for (const id of writtenArtifactIds) {
+        await deleteArtifactBytes(id, ctx.environmentId);
+      }
+      setBillAttachmentError(
+        err instanceof Error ? err.message : 'Failed to persist bill attachment.'
+      );
+    } finally {
+      setBillAttachmentBusy(false);
+      if (existingBillFileInputRef.current) {
+        existingBillFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleDownloadBillAttachment = async (attachment: BillAttachment) => {
+    setBillAttachmentError(null);
+    setBillAttachmentNotice(null);
+    const ctx = captureAsyncAccessContext(useAppStore.getState());
+    if (ctx.portalRole !== 'staff') {
+      setBillAttachmentError('Bill attachments can only be downloaded in Staff View.');
+      return;
+    }
+    const verified = await loadVerifiedBillAttachmentBytes(attachment, ctx.environmentId);
+    if (!isAsyncAccessContextValid(ctx, useAppStore.getState())) {
+      setBillAttachmentError('Download cancelled because environment or role changed mid-flight.');
+      return;
+    }
+    if (!verified.ok) {
+      setBillAttachmentError(verified.error);
+      return;
+    }
+    triggerBlobDownload(verified.bytes, attachment.mimeType, attachment.fileName);
+    setBillAttachmentNotice(
+      `Verified SHA-256 (${verified.sha256.slice(0, 12)}…) and downloaded "${attachment.fileName}".`
+    );
+  };
+
+  const handleRemoveBillAttachment = async (billId: string, attachment: BillAttachment) => {
+    setBillAttachmentError(null);
+    setBillAttachmentNotice(null);
+    const res = removeBillAttachment(billId, attachment.id);
+    if (!res.ok) {
+      setBillAttachmentError(res.error ?? 'Unable to remove bill attachment.');
+      return;
+    }
+    await deleteArtifactBytes(attachment.artifactId, attachment.environmentId);
+    setBillAttachmentNotice(`Removed "${attachment.fileName}" from bill attachments.`);
+  };
 
   const propertyOptions = useMemo(
     () => [
@@ -249,16 +391,19 @@ export const BillsPage: React.FC = () => {
         />
       </div>
 
-      {/* Save & View Bill Readback Panel (matching property-aging/bill-after.jpg) */}
+      {/* Bill Details & Durable Attachments Panel (matching property-aging/bill-after.jpg + Phase 7 attachments) */}
       {viewedBill && (
         <div
           data-testid="accounting.bills.saved-view-panel"
           className="mb-4 rounded-[4px] border border-[#b8d4e8] bg-[#f4f9fd] p-4"
         >
           <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="text-[11px] font-semibold tracking-wider text-[#2974a6] uppercase">
-                Saved Bill Details
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tracking-wider text-[#2974a6] uppercase">
+                <span>Saved Bill Details</span>
+                <span className="rounded-[3px] border border-[#c8dce9] bg-white px-1.5 py-0.5 text-[10px] text-[#355168]">
+                  Status: {computeBillStatus(viewedBill)}
+                </span>
               </div>
               <h3 className="mt-0.5 text-[15px] font-semibold text-[#22292f]">
                 Ref #{viewedBill.referenceNumber || viewedBill.id} —{' '}
@@ -266,7 +411,14 @@ export const BillsPage: React.FC = () => {
               </h3>
               <p className="mt-1 text-[12.5px] text-[#46535f]">
                 Date: {viewedBill.date || 'Unknown'} · Due: {viewedBill.dueDate || 'Unknown'} · Total:{' '}
-                <strong>{formatCurrency(viewedBill.totalAmount)}</strong> · Property:{' '}
+                <strong data-testid="accounting.bills.saved-view-panel.total">
+                  {formatCurrency(viewedBill.totalAmount)}
+                </strong>{' '}
+                · Remaining:{' '}
+                <strong data-testid="accounting.bills.saved-view-panel.remaining">
+                  {formatCurrency(getBillRemainingBalance(viewedBill))}
+                </strong>{' '}
+                · Property:{' '}
                 {viewedBill.lineItems[0]?.propertyId
                   ? (properties.find((p) => p.id === viewedBill.lineItems[0]?.propertyId)?.name ??
                     'Unknown')
@@ -284,11 +436,132 @@ export const BillsPage: React.FC = () => {
             <button
               type="button"
               aria-label="Close bill readback panel"
-              onClick={() => setViewedBill(null)}
+              onClick={() => {
+                setViewedBillId(null);
+                setBillAttachmentError(null);
+                setBillAttachmentNotice(null);
+              }}
               className="rounded p-1 text-[#5c6873] hover:bg-[#e1edf7]"
             >
               <X className="h-4 w-4" />
             </button>
+          </div>
+
+          {/* Durable Bill Attachments Section */}
+          <div
+            data-testid="accounting.bills.attachments.section"
+            className="mt-3 border-t border-[#d4e5f2] pt-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#22292f]">
+                <Paperclip className="h-3.5 w-3.5 text-[#2974a6]" />
+                <span>
+                  Bill attachments ({viewedBill.attachments?.length ?? 0}/{MAX_BILL_ATTACHMENTS})
+                </span>
+                <span className="font-normal text-[#5c6873]">
+                  · Durable local IndexedDB storage (SHA-256 verified)
+                </span>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  disabled={
+                    billAttachmentBusy ||
+                    (viewedBill.attachments?.length ?? 0) >= MAX_BILL_ATTACHMENTS
+                  }
+                  data-testid="accounting.bills.attachments.action.upload"
+                  onClick={() => existingBillFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#2974a6] bg-white px-3 py-1.5 text-[12px] font-medium text-[#2974a6] hover:bg-[#eaf3f9] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{billAttachmentBusy ? 'Saving...' : 'Attach file'}</span>
+                </button>
+                <input
+                  ref={existingBillFileInputRef}
+                  type="file"
+                  multiple
+                  data-testid="accounting.bills.attachments.input.file"
+                  onChange={(e) => {
+                    void handleAttachToViewedBill(e.target.files);
+                  }}
+                  className="sr-only"
+                />
+              </div>
+            </div>
+
+            {billAttachmentError && (
+              <div
+                data-testid="accounting.bills.attachments.error"
+                className="mt-2 rounded-[4px] border border-[#f2c4bc] bg-[#fdf2f0] px-3 py-2 text-[12px] text-[#b42c17]"
+              >
+                {billAttachmentError}
+              </div>
+            )}
+
+            {billAttachmentNotice && (
+              <div
+                data-testid="accounting.bills.attachments.notice"
+                className="mt-2 rounded-[4px] border border-[#b9dfc2] bg-[#eef9f0] px-3 py-2 text-[12px] text-[#266838]"
+              >
+                {billAttachmentNotice}
+              </div>
+            )}
+
+            {!viewedBill.attachments || viewedBill.attachments.length === 0 ? (
+              <p className="mt-2 text-[12px] text-[#5c6873]">
+                No attachments stored for this bill yet.
+              </p>
+            ) : (
+              <ul
+                data-testid="accounting.bills.attachments.list"
+                className="mt-2 space-y-1.5"
+              >
+                {viewedBill.attachments.map((att) => (
+                  <li
+                    key={att.id}
+                    data-testid={`accounting.bills.attachments.item.${att.fileName}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#d6e2eb] bg-white px-3 py-2 text-[12px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-[#2974a6]" />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[#22292f]">{att.fileName}</div>
+                        <div className="text-[11px] text-[#5c6873]">
+                          {att.sizeLabel} · Uploaded {att.uploadedAt} · SHA-256:{' '}
+                          <span
+                            data-testid={`accounting.bills.attachments.sha.${att.fileName}`}
+                            className="font-mono"
+                          >
+                            {att.sha256.slice(0, 16)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`accounting.bills.attachments.download.${att.fileName}`}
+                        onClick={() => void handleDownloadBillAttachment(att)}
+                        className="inline-flex items-center gap-1 rounded-[3px] border border-[#cfd7de] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#22292f] hover:bg-[#f4f6f8]"
+                      >
+                        <Download className="h-3.5 w-3.5 text-[#2974a6]" />
+                        <span>Download</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`accounting.bills.attachments.remove.${att.fileName}`}
+                        onClick={() => void handleRemoveBillAttachment(viewedBill.id, att)}
+                        className="inline-flex items-center gap-1 rounded-[3px] border border-[#e6d1ce] bg-white px-2 py-1 text-[11.5px] font-medium text-[#b42c17] hover:bg-[#fdf2f0]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
@@ -426,7 +699,26 @@ export const BillsPage: React.FC = () => {
                         </td>
                         <td className="px-3 py-3 text-[#22292f]">{bill.memo}</td>
                         <td className="px-3 py-3 font-medium text-[#22292f]">
-                          {bill.referenceNumber}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`accounting.bills.paid.row.${bill.referenceNumber || bill.id}.inspect`}
+                              onClick={() => {
+                                setViewedBillId(bill.id);
+                                setBillAttachmentError(null);
+                                setBillAttachmentNotice(null);
+                              }}
+                              className="text-[#2974a6] hover:underline"
+                            >
+                              {bill.referenceNumber || bill.id}
+                            </button>
+                            {(bill.attachments?.length ?? 0) > 0 && (
+                              <span className="inline-flex items-center gap-0.5 rounded-[3px] border border-[#c7dce9] bg-[#eef6fb] px-1.5 py-0.5 text-[10.5px] font-medium text-[#2974a6]">
+                                <Paperclip className="h-3 w-3" />
+                                {bill.attachments?.length}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-3 text-[#6d7985]">—</td>
                         <td className="px-4 py-3 text-right font-medium text-[#22292f]">
@@ -519,6 +811,11 @@ export const BillsPage: React.FC = () => {
             vendors={vendors}
             sortDir={sortDir}
             onToggleSort={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+            onInspectBill={(id) => {
+              setViewedBillId(id);
+              setBillAttachmentError(null);
+              setBillAttachmentNotice(null);
+            }}
           />
         </section>
       )}
@@ -527,7 +824,9 @@ export const BillsPage: React.FC = () => {
         <RecordBillModal
           onClose={closeRecordBill}
           onSavedView={(bill) => {
-            setViewedBill(bill);
+            setViewedBillId(bill.id);
+            setBillAttachmentError(null);
+            setBillAttachmentNotice(null);
             if (bill.lineItems[0]?.propertyId) {
               setSelectedPropertyId('all');
             }

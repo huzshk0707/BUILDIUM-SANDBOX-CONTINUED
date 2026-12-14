@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Calendar, ChevronDown } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -8,9 +9,12 @@ import {
 import {
   ReportFilterCard,
   ReportPageHeader,
+  type ReportExportFormat,
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 function formatPlainNumber(val: number): string {
   return val.toLocaleString('en-US', {
@@ -20,10 +24,12 @@ function formatPlainNumber(val: number): string {
 }
 
 export const DelinquentTenantsReportPage: React.FC = () => {
+  const navigate = useNavigate();
   const properties = useAppStore((s) => s.properties);
   const units = useAppStore((s) => s.units);
   const tenants = useAppStore((s) => s.tenants);
   const leases = useAppStore((s) => s.leases);
+  const reportSettings = useAppStore((s) => s.reportSettings);
 
   const [propertyId, setPropertyId] = useState<string>('prop-sample');
   const [unitFilter, setUnitFilter] = useState<string>('unit-training-05');
@@ -51,6 +57,68 @@ export const DelinquentTenantsReportPage: React.FC = () => {
 
   const hasResults = Boolean(hasRun && result && result.rows.length > 0);
 
+  const handleExport = (format: ReportExportFormat) => {
+    if (!result || result.rows.length === 0) return;
+    const propertyName =
+      propertyId === 'all'
+        ? 'All properties'
+        : properties.find((p) => p.id === propertyId)?.name ?? propertyId;
+    const unitLabel =
+      unitFilter === 'all'
+        ? 'All units'
+        : units.find((u) => u.id === unitFilter)?.label ?? unitFilter;
+
+    void exportFinancialReport(format, {
+      fileBaseName: 'delinquent-tenants-report',
+      reportName: 'Delinquent tenants',
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: propertyName },
+        { label: 'Unit', value: unitLabel },
+        { label: 'As Of Date', value: asOfDate },
+        { label: 'Tenant Status', value: tenantStatus },
+      ],
+      reportMessage,
+      headers: [
+        'Property',
+        'Unit',
+        'Tenant',
+        'Last Payment',
+        'Total Due',
+        '0-30 Days',
+        '31-60 Days',
+        '61-90 Days',
+        '91+ Days',
+      ],
+      rows: result.rows.map((r) => [
+        r.propertyName,
+        r.unitLabel,
+        r.tenantName,
+        r.lastPaymentAmount !== null
+          ? `${formatCurrency(r.lastPaymentAmount)} (${r.lastPaymentDate ?? ''})`
+          : 'None',
+        r.total.toFixed(2),
+        r.days0To30.toFixed(2),
+        r.days31To60.toFixed(2),
+        r.days61To90.toFixed(2),
+        r.days91Plus.toFixed(2),
+      ]),
+      totalsRows: [
+        [
+          `Total for ${result.propertyTotals.propertyName}`,
+          '',
+          '',
+          '',
+          result.propertyTotals.total.toFixed(2),
+          result.propertyTotals.days0To30.toFixed(2),
+          result.propertyTotals.days31To60.toFixed(2),
+          result.propertyTotals.days61To90.toFixed(2),
+          result.propertyTotals.days91Plus.toFixed(2),
+        ],
+      ],
+    });
+  };
+
   return (
     <div className="px-7 pt-6 pb-12">
       <ReportPageHeader
@@ -64,10 +132,8 @@ export const DelinquentTenantsReportPage: React.FC = () => {
         reportMessage={reportMessage}
         onReportMessageChange={setReportMessage}
         onRunReport={handleRunReport}
-        onExport={() => {}}
+        onExport={handleExport}
         hasResults={hasResults}
-        showAddFilters
-        onToggleAddFilters={() => {}}
       >
         {/* Row 1: PROPERTIES, UNIT, AS OF */}
         <div className="flex flex-wrap items-end gap-4">
@@ -305,7 +371,7 @@ export const DelinquentTenantsReportPage: React.FC = () => {
                             <button
                               type="button"
                               data-testid={`reports.delinquent.results.row.${rowSlug}.aging-0-30`}
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="font-medium text-[#2974a6] hover:underline"
                             >
                               {formatPlainNumber(row.days0To30)}
@@ -315,7 +381,7 @@ export const DelinquentTenantsReportPage: React.FC = () => {
                             <button
                               type="button"
                               data-testid={`reports.delinquent.results.row.${rowSlug}.aging-31-60`}
-                              onClick={() => {}}
+                              onClick={() => navigate(`/rentals/leases/${row.leaseId}/financials/ledger`)}
                               className="text-[#2974a6] hover:underline"
                             >
                               {formatPlainNumber(row.days31To60)}

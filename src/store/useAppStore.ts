@@ -7,6 +7,7 @@ import type {
   BankDeposit,
   BankTransaction,
   BatchedReportItem,
+  BillAttachment,
   EmailComposerSession,
   EmailDraft,
   Lease,
@@ -41,6 +42,7 @@ import {
   FILE_CATEGORY_OPTIONS,
   computeFileSharingDisplay,
   createEmptyEmailDraft,
+  markDeletedSourceAttachmentsInDrafts,
   upsertEmailDraftInList,
 } from '../utils/emailDrafts';
 import { validateLeaseProposal } from '../utils/leasingLifecycle';
@@ -70,6 +72,14 @@ import {
   validateUpdateTask,
   validateUpdateWorkOrder,
 } from '../utils/operationalValidation';
+import {
+  attachFilesToBillRecord,
+  removeAttachmentFromBillRecord,
+} from '../utils/billAttachments';
+import {
+  validateAndBuildTenantPayment,
+  type ReceiveTenantPaymentInput,
+} from '../utils/arAllocation';
 
 export const STORAGE_KEY = LIVE_STORAGE_KEY;
 
@@ -175,6 +185,9 @@ export interface AppStoreState extends SeedData {
   setBankToastMessage: (message: string | null) => void;
   toggleReportFavorite: (reportId: string) => void;
   addLedgerEntry: (leaseId: string, transaction: LeaseTransaction) => void;
+  receiveTenantPayment: (
+    input: ReceiveTenantPaymentInput
+  ) => { ok: boolean; transaction?: LeaseTransaction; error?: string };
   addUndepositedPayment: (payment: UndepositedPayment) => void;
   addBankDeposit: (
     deposit: BankDeposit,
@@ -184,6 +197,15 @@ export interface AppStoreState extends SeedData {
   updateBankDeposit: (depositId: string, patch: Partial<BankDeposit>) => void;
   deleteBankDeposit: (depositId: string, restorePayments: UndepositedPayment[]) => void;
   addVendorBill: (bill: VendorBill) => void;
+  addBillAttachments: (
+    billId: string,
+    attachments: BillAttachment[],
+    guard?: { environmentId: SandboxEnvironmentId; environmentSwitchToken: number }
+  ) => { ok: boolean; bill?: VendorBill; error?: string };
+  removeBillAttachment: (
+    billId: string,
+    attachmentId: string
+  ) => { ok: boolean; bill?: VendorBill; removed?: BillAttachment; error?: string };
   addBankAccount: (account: BankAccount) => void;
   recordBankTransaction: (tx: BankTransaction) => void;
   payBillsByCheck: (input: PayBillsByCheckInput) => PayBillsResult;
@@ -514,6 +536,38 @@ export const useAppStore = create<AppStoreState>()(
           ),
         })),
 
+      receiveTenantPayment: (input) => {
+        const state = get();
+        const result = validateAndBuildTenantPayment(state.leases, input);
+        if (!result.ok) {
+          return { ok: false, error: result.error };
+        }
+        const tx = result.transaction;
+        const isCredit = tx.entryKind === 'credit';
+        set((prev) => ({
+          leases: prev.leases.map((lease) =>
+            lease.id === input.leaseId
+              ? { ...lease, ledgerEntries: [...lease.ledgerEntries, tx] }
+              : lease
+          ),
+          undepositedPayments: isCredit
+            ? prev.undepositedPayments
+            : [
+                ...prev.undepositedPayments,
+                {
+                  id: tx.id,
+                  leaseId: input.leaseId,
+                  date: tx.date,
+                  method: input.paymentMethod,
+                  amount: Math.abs(tx.amount),
+                  memo: tx.memo,
+                  depositId: null,
+                },
+              ],
+        }));
+        return { ok: true, transaction: tx };
+      },
+
       addUndepositedPayment: (payment) =>
         set((state) => ({
           undepositedPayments: [...state.undepositedPayments, payment],
@@ -571,6 +625,65 @@ export const useAppStore = create<AppStoreState>()(
         set((state) => ({
           vendorBills: [...state.vendorBills, bill],
         })),
+
+      addBillAttachments: (billId, attachments, guard) => {
+        const state = get();
+        if (state.portalRole !== 'staff') {
+          return {
+            ok: false,
+            error: 'Bill attachments can only be uploaded in Staff View.',
+          };
+        }
+        if (
+          guard &&
+          (state.activeEnvironmentId !== guard.environmentId ||
+            state.environmentSwitchToken !== guard.environmentSwitchToken)
+        ) {
+          return {
+            ok: false,
+            error: 'Environment changed before bill attachment save completed.',
+          };
+        }
+        const target = state.vendorBills.find((b) => b.id === billId);
+        if (!target) {
+          return { ok: false, error: `Bill "${billId}" was not found.` };
+        }
+        for (const att of attachments) {
+          if (att.environmentId !== state.activeEnvironmentId) {
+            return {
+              ok: false,
+              error: `Attachment "${att.fileName}" belongs to a different environment.`,
+            };
+          }
+        }
+        const merged = attachFilesToBillRecord(target, attachments);
+        if (!merged.ok) {
+          return { ok: false, error: merged.error };
+        }
+        set((prev) => ({
+          vendorBills: prev.vendorBills.map((b) => (b.id === billId ? merged.bill : b)),
+        }));
+        return { ok: true, bill: merged.bill };
+      },
+
+      removeBillAttachment: (billId, attachmentId) => {
+        const state = get();
+        if (state.portalRole !== 'staff') {
+          return {
+            ok: false,
+            error: 'Bill attachments can only be removed in Staff View.',
+          };
+        }
+        const target = state.vendorBills.find((b) => b.id === billId);
+        if (!target) {
+          return { ok: false, error: `Bill "${billId}" was not found.` };
+        }
+        const updated = removeAttachmentFromBillRecord(target, attachmentId);
+        set((prev) => ({
+          vendorBills: prev.vendorBills.map((b) => (b.id === billId ? updated.bill : b)),
+        }));
+        return { ok: true, bill: updated.bill, removed: updated.removed };
+      },
 
       addBankAccount: (account) =>
         set((state) => ({
@@ -1051,6 +1164,7 @@ export const useAppStore = create<AppStoreState>()(
       deletePropertyFile: (fileId) =>
         set((state) => ({
           propertyFiles: state.propertyFiles.filter((f) => f.id !== fileId),
+          emailDrafts: markDeletedSourceAttachmentsInDrafts(state.emailDrafts, fileId),
         })),
 
       addRentalOwner: (owner) =>
@@ -1665,6 +1779,12 @@ export const useAppStore = create<AppStoreState>()(
 
       saveEmailDraft: (draft, guard) => {
         const state = get();
+        if (state.portalRole !== 'staff') {
+          return {
+            ok: false,
+            error: 'Email drafts can only be saved while in Staff View.',
+          };
+        }
         if (
           guard &&
           (state.activeEnvironmentId !== guard.environmentId ||
@@ -1683,7 +1803,24 @@ export const useAppStore = create<AppStoreState>()(
             error: 'Imported snapshot email draft observations are read-only.',
           };
         }
-        // Validate property IDs and metadata-only attachment exclusion
+
+        // Enforce attachment environment & artifact integrity before saving
+        for (const att of draft.attachments) {
+          if (att.environmentId && att.environmentId !== state.activeEnvironmentId) {
+            return {
+              ok: false,
+              error: `Attachment "${att.fileName}" belongs to a different sandbox environment and cannot be saved to this draft.`,
+            };
+          }
+          if (!att.artifactId || !att.sha256) {
+            return {
+              ok: false,
+              error: `Attachment "${att.fileName}" is missing durable binary artifact metadata and cannot be saved.`,
+            };
+          }
+        }
+
+        // Validate property IDs
         const validPropertyIds = new Set(state.properties.map((p) => p.id));
         const filteredPropertyIds = Array.from(
           new Set(draft.recipientPropertyIds.filter((pid) => validPropertyIds.has(pid)))
@@ -1695,9 +1832,16 @@ export const useAppStore = create<AppStoreState>()(
           isImportedObservation: false,
           lastEdited: draft.lastEdited || '12/13/2026',
         };
-        set((s) => ({
-          emailDrafts: upsertEmailDraftInList(s.emailDrafts, normalized),
-        }));
+        try {
+          set((s) => ({
+            emailDrafts: upsertEmailDraftInList(s.emailDrafts, normalized),
+          }));
+        } catch (err) {
+          return {
+            ok: false,
+            error: `Draft persistence failed: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
         return { ok: true, draft: normalized };
       },
 

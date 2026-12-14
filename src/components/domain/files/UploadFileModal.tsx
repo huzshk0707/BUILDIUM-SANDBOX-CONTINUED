@@ -6,6 +6,7 @@ import {
   ArtifactPersistenceError,
   deleteArtifactBytes,
   formatExactFileSize,
+  loadAndVerifyArtifactBytes,
   saveVerifiedBinaryFile,
 } from '../../../utils/documentBlobStore';
 
@@ -28,7 +29,7 @@ interface UploadFileModalProps {
   propertyName?: string;
   locationType?: FileLocationType;
   onClose: () => void;
-  onSaved: (files: PropertyFile[]) => void;
+  onSaved: (files: PropertyFile[]) => void | Promise<void>;
 }
 
 export const UploadFileModal: React.FC<UploadFileModalProps> = ({
@@ -117,6 +118,17 @@ export const UploadFileModal: React.FC<UploadFileModalProps> = ({
         const persisted = await saveVerifiedBinaryFile(artifactId, bytes, capturedEnvId);
         persistedArtifactIds.push(persisted.artifactId);
 
+        // Verify durable readback + SHA-256 integrity before registering metadata or reporting success
+        const readback = await loadAndVerifyArtifactBytes(
+          persisted.artifactId,
+          persisted.sha256,
+          trimmedTitle,
+          capturedEnvId
+        );
+        if (!readback.ok) {
+          throw new ArtifactPersistenceError(persisted.artifactId, readback.error);
+        }
+
         savedRecords.push({
           id: fileId,
           propertyId,
@@ -146,18 +158,19 @@ export const UploadFileModal: React.FC<UploadFileModalProps> = ({
       const latest = useAppStore.getState();
       if (
         latest.activeEnvironmentId !== capturedEnvId ||
-        latest.environmentSwitchToken !== capturedToken
+        latest.environmentSwitchToken !== capturedToken ||
+        latest.portalRole !== 'staff'
       ) {
         for (const id of persistedArtifactIds) {
           await deleteArtifactBytes(id, capturedEnvId);
         }
         setErrorMessage(
-          'Upload cancelled because the active sandbox environment changed or reset while saving.'
+          'Upload cancelled because the active sandbox role or environment changed while saving.'
         );
         return;
       }
 
-      onSaved(savedRecords);
+      await onSaved(savedRecords);
     } catch (err) {
       for (const id of persistedArtifactIds) {
         await deleteArtifactBytes(id, capturedEnvId);
@@ -193,9 +206,10 @@ export const UploadFileModal: React.FC<UploadFileModalProps> = ({
           </div>
           <button
             type="button"
+            disabled={isSaving}
             aria-label="Close Upload File modal"
             onClick={onClose}
-            className="rounded p-1 text-[#7a8793] hover:bg-[#edf1f4] hover:text-[#22292f]"
+            className="rounded p-1 text-[#7a8793] hover:bg-[#edf1f4] hover:text-[#22292f] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <X className="h-5 w-5" />
           </button>
@@ -377,9 +391,10 @@ export const UploadFileModal: React.FC<UploadFileModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={isSaving}
             data-testid="files.upload-modal.action.cancel"
             onClick={onClose}
-            className="h-[36px] px-3 text-[13px] font-medium text-[#2974a6] hover:underline"
+            className="h-[36px] px-3 text-[13px] font-medium text-[#2974a6] hover:underline disabled:cursor-not-allowed disabled:opacity-40"
           >
             Cancel
           </button>

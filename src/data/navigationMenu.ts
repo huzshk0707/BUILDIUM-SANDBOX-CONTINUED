@@ -156,14 +156,12 @@ export const NAVIGATION_MENUS: Record<string, NavSubmenuItem[]> = {
       label: 'Financials',
       path: '/accounting/financials',
       slug: 'financials',
-      plannedPhase: 'Phase 6',
     },
     {
       id: 'accounting-general-ledger',
       label: 'General ledger',
       path: '/accounting/general-ledger',
       slug: 'general-ledger',
-      plannedPhase: 'Phase 6',
     },
     {
       id: 'accounting-banking',
@@ -183,14 +181,14 @@ export const NAVIGATION_MENUS: Record<string, NavSubmenuItem[]> = {
       label: 'Recurring transactions',
       path: '/accounting/recurring-transactions',
       slug: 'recurring-transactions',
-      plannedPhase: 'Phase 6',
+      plannedPhase: 'Preview',
     },
     {
       id: 'accounting-eft-approvals',
       label: 'EFT approvals',
       path: '/accounting/eft-approvals',
       slug: 'eft-approvals',
-      plannedPhase: 'Phase 6',
+      plannedPhase: 'Preview',
     },
     {
       id: 'accounting-budgets',
@@ -198,21 +196,19 @@ export const NAVIGATION_MENUS: Record<string, NavSubmenuItem[]> = {
       path: '/accounting/budgets',
       slug: 'budgets',
       dividerBefore: true,
-      plannedPhase: 'Phase 6',
+      plannedPhase: 'Preview',
     },
     {
       id: 'accounting-chart-of-accounts',
       label: 'Chart of accounts',
       path: '/accounting/chart-of-accounts',
       slug: 'chart-of-accounts',
-      plannedPhase: 'Phase 6',
     },
     {
       id: 'accounting-company-financials',
       label: 'Company financials',
       path: '/accounting/company-financials',
       slug: 'company-financials',
-      plannedPhase: 'Phase 6',
     },
     {
       id: 'accounting-1099-tax-filings',
@@ -220,7 +216,7 @@ export const NAVIGATION_MENUS: Record<string, NavSubmenuItem[]> = {
       path: '/accounting/1099-tax-filings',
       slug: '1099-tax-filings',
       dividerBefore: true,
-      plannedPhase: 'Phase 6',
+      plannedPhase: 'Preview',
     },
   ],
 

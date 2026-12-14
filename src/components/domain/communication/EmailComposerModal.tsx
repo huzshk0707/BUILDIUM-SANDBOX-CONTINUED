@@ -32,12 +32,16 @@ import {
   saveVerifiedBinaryFile,
 } from '../../../utils/documentBlobStore';
 import {
-  buildEmailDraftAttachmentFromPropertyFile,
   evaluateEmailSendAvailability,
   FILE_CATEGORY_OPTIONS,
   filterBuildiumAttachableFiles,
   formatEmailRecipientSummary,
+  verifyEmailAttachmentCandidateBytes,
 } from '../../../utils/emailDrafts';
+import {
+  captureAsyncAccessContext,
+  isAsyncAccessContextValid,
+} from '../../../utils/roleIsolation';
 import { getEligibleStaffMembers } from '../../../utils/operationalValidation';
 
 const SAMPLE_TEMPLATES: Array<{ id: string; name: string; subject: string; body: string }> = [
@@ -101,6 +105,7 @@ export const EmailComposerModal: React.FC = () => {
   const [pickerSearch, setPickerSearch] = useState<string>('');
   const [pickerSelectedFileIds, setPickerSelectedFileIds] = useState<string[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [attachingFromBuildium, setAttachingFromBuildium] = useState(false);
   const [uploadingLocal, setUploadingLocal] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,8 +133,18 @@ export const EmailComposerModal: React.FC = () => {
       );
       setSaveError(null);
       setSendNotice(null);
+    } else if (
+      localDraft &&
+      activeDraft.attachments.some(
+        (att, idx) => att.sourceDeleted !== localDraft.attachments[idx]?.sourceDeleted
+      )
+    ) {
+      // Sync sourceDeleted flags if a referenced Buildium file was deleted while composer is open
+      setLocalDraft((prev) =>
+        prev ? { ...prev, attachments: structuredClone(activeDraft.attachments) } : prev
+      );
     }
-  }, [emailComposer.isOpen, activeDraft]);
+  }, [emailComposer.isOpen, activeDraft, localDraft]);
 
   const persistDraftUpdate = (nextDraft: EmailDraft) => {
     setLocalDraft(nextDraft);
@@ -296,30 +311,62 @@ export const EmailComposerModal: React.FC = () => {
     setBuildiumPickerOpen(true);
   };
 
-  const handleAttachFromBuildium = () => {
+  const handleAttachFromBuildium = async () => {
     setPickerError(null);
     if (pickerSelectedFileIds.length === 0) {
       setPickerError('Select at least one file to attach.');
       return;
     }
-    const nextAttachments: EmailDraftAttachment[] = [...localDraft.attachments];
-    for (const fileId of pickerSelectedFileIds) {
-      const file = propertyFiles.find((f) => f.id === fileId);
-      if (!file) continue;
-      const built = buildEmailDraftAttachmentFromPropertyFile(file, activeEnvironmentId);
-      if (!built.ok) {
-        setPickerError(built.error);
-        return;
+
+    setAttachingFromBuildium(true);
+    const startState = useAppStore.getState();
+    const capturedContext = captureAsyncAccessContext(startState);
+    const validPropertyIds = new Set(startState.properties.map((p) => p.id));
+
+    try {
+      const nextAttachments: EmailDraftAttachment[] = [...localDraft.attachments];
+      for (const fileId of pickerSelectedFileIds) {
+        const file = startState.propertyFiles.find((f) => f.id === fileId);
+        if (!file) {
+          setPickerError('One of the selected files is no longer available in this environment.');
+          return;
+        }
+        const verified = await verifyEmailAttachmentCandidateBytes(
+          file,
+          capturedContext.environmentId,
+          {
+            activeEnvironmentId: capturedContext.environmentId,
+            portalRole: capturedContext.portalRole,
+            validPropertyIds,
+          }
+        );
+
+        // Revalidate role & environment after every async verification
+        const latest = useAppStore.getState();
+        if (!isAsyncAccessContextValid(capturedContext, latest)) {
+          setPickerError(
+            'Attachment cancelled because the active sandbox role or environment changed.'
+          );
+          return;
+        }
+
+        if (!verified.ok) {
+          setPickerError(verified.error);
+          return;
+        }
+        if (!nextAttachments.some((a) => a.fileId === verified.attachment.fileId)) {
+          nextAttachments.push(verified.attachment);
+        }
       }
-      if (!nextAttachments.some((a) => a.fileId === built.attachment.fileId)) {
-        nextAttachments.push(built.attachment);
-      }
+
+      persistDraftUpdate({
+        ...localDraft,
+        attachments: nextAttachments,
+      });
+      setBuildiumPickerOpen(false);
+    } finally {
+      setAttachingFromBuildium(false);
     }
-    persistDraftUpdate({
-      ...localDraft,
-      attachments: nextAttachments,
-    });
-    setBuildiumPickerOpen(false);
   };
 
   const handleUploadFromComputer = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -330,8 +377,7 @@ export const EmailComposerModal: React.FC = () => {
 
     setUploadingLocal(true);
     setSaveError(null);
-    const capturedEnvId = activeEnvironmentId;
-    const capturedToken = environmentSwitchToken;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const persistedArtifactIds: string[] = [];
 
     try {
@@ -340,13 +386,17 @@ export const EmailComposerModal: React.FC = () => {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const fileId = `email-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const artifactId = `artifact-email-${fileId}`;
-        const persisted = await saveVerifiedBinaryFile(artifactId, bytes, capturedEnvId);
+        const persisted = await saveVerifiedBinaryFile(
+          artifactId,
+          bytes,
+          capturedContext.environmentId
+        );
         persistedArtifactIds.push(persisted.artifactId);
         added.push({
           id: `att-${fileId}`,
           fileId,
           artifactId: persisted.artifactId,
-          environmentId: capturedEnvId,
+          environmentId: capturedContext.environmentId,
           fileName: file.name,
           title: file.name,
           category: 'Uncategorized',
@@ -357,19 +407,17 @@ export const EmailComposerModal: React.FC = () => {
           sha256: persisted.sha256,
           mimeType: file.type || 'application/octet-stream',
           source: 'upload',
+          sourceDeleted: false,
         });
       }
 
       const latest = useAppStore.getState();
-      if (
-        latest.activeEnvironmentId !== capturedEnvId ||
-        latest.environmentSwitchToken !== capturedToken
-      ) {
+      if (!isAsyncAccessContextValid(capturedContext, latest)) {
         for (const id of persistedArtifactIds) {
-          await deleteArtifactBytes(id, capturedEnvId);
+          await deleteArtifactBytes(id, capturedContext.environmentId);
         }
         setSaveState('error');
-        setSaveError('Attachment upload cancelled because the active environment changed.');
+        setSaveError('Attachment upload cancelled because the active role or environment changed.');
         return;
       }
 
@@ -379,7 +427,7 @@ export const EmailComposerModal: React.FC = () => {
       });
     } catch (err) {
       for (const id of persistedArtifactIds) {
-        await deleteArtifactBytes(id, capturedEnvId);
+        await deleteArtifactBytes(id, capturedContext.environmentId);
       }
       setSaveState('error');
       setSaveError(
@@ -774,11 +822,25 @@ export const EmailComposerModal: React.FC = () => {
                 <div
                   key={att.id}
                   data-testid={`comm.composer.attachment.${att.fileName}`}
-                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#cfd7de] bg-[#f4f7f9] px-2.5 py-1 text-[12px] text-[#22292f]"
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[12px] ${
+                    att.sourceDeleted
+                      ? 'border-[#f0c2be] bg-[#fdf2f1] text-[#a32c22]'
+                      : 'border-[#cfd7de] bg-[#f4f7f9] text-[#22292f]'
+                  }`}
                 >
-                  <FileText className="h-3.5 w-3.5 text-[#2974a6]" />
+                  <FileText
+                    className={`h-3.5 w-3.5 ${att.sourceDeleted ? 'text-[#a32c22]' : 'text-[#2974a6]'}`}
+                  />
                   <span className="font-medium">{att.fileName}</span>
-                  <span className="text-[11px] text-[#6d7a87]">({att.sizeLabel})</span>
+                  <span className="text-[11px] opacity-80">({att.sizeLabel})</span>
+                  {att.sourceDeleted && (
+                    <span
+                      data-testid={`comm.composer.attachment.${att.fileName}.deleted-warning`}
+                      className="rounded bg-[#a32c22]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[#a32c22]"
+                    >
+                      Source file deleted — bytes unavailable
+                    </span>
+                  )}
                   <button
                     type="button"
                     aria-label={`Remove attachment ${att.fileName}`}
@@ -1297,11 +1359,11 @@ export const EmailComposerModal: React.FC = () => {
               <button
                 type="button"
                 data-testid="comm.buildium-attach.action.upload"
-                onClick={handleAttachFromBuildium}
-                disabled={pickerSelectedFileIds.length === 0}
+                onClick={() => void handleAttachFromBuildium()}
+                disabled={pickerSelectedFileIds.length === 0 || attachingFromBuildium}
                 className="h-[34px] rounded-[4px] bg-[#66b376] px-5 text-[13px] font-medium text-white hover:bg-[#55a265] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Upload files
+                {attachingFromBuildium ? 'Verifying...' : 'Upload files'}
               </button>
               <button
                 type="button"

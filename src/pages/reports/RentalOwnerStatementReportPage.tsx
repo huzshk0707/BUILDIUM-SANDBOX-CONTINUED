@@ -12,8 +12,8 @@ import {
 } from '../../components/domain/reports/ReportFilterCard';
 import { ReportResultsCard } from '../../components/domain/reports/ReportResultsCard';
 import { formatCurrency } from '../../utils/formatters';
-import { downloadCsvReport, downloadExcelHtmlReport } from '../../utils/reportExport';
-import { downloadBinaryFile, generatePdfBytes } from '../../utils/pdfZipGenerator';
+import { exportFinancialReport } from '../../utils/reportExport';
+import { resolveHeaderCompany } from '../../utils/pdfZipGenerator';
 
 export const RentalOwnerStatementReportPage: React.FC = () => {
   const properties = useAppStore((s) => s.properties);
@@ -49,44 +49,34 @@ export const RentalOwnerStatementReportPage: React.FC = () => {
 
   const handleExport = (format: ReportExportFormat) => {
     if (!result) return;
-    const headers = ['Date', 'Account', 'Unit', 'Payer/Payee', 'Memo', 'Amount'];
-    const rows = result.transactions.map((t) => [
-      t.date,
-      t.accountName,
-      t.unitLabel,
-      t.payerOrPayee,
-      t.memo,
-      (t.section === 'expense' ? -t.amount : t.amount).toFixed(2),
-    ]);
-    if (format === 'csv') {
-      downloadCsvReport('rental-owner-statement.csv', headers, rows);
-    } else if (format === 'excel') {
-      downloadExcelHtmlReport(
-        'rental-owner-statement.xlsx',
-        `Rental Owner Statement - ${result.propertyName}`,
-        headers,
-        rows
-      );
-    } else {
-      const pdfBytes = generatePdfBytes([
-        {
-          title: 'Rental owner statement',
-          subtitle: `${result.propertyName} | ${result.fromDate} - ${result.toDate} | ${result.basis} basis`,
-          headerCompany: reportSettings.accountName || 'Buildium Training Sandbox',
-          lines: [
-            `Beginning cash: ${formatCurrency(result.beginningCash)}`,
-            `+ Additions: ${formatCurrency(result.additions)}`,
-            `- Subtractions: ${formatCurrency(result.subtractions)}`,
-            `Ending cash: ${formatCurrency(result.endingCash)}`,
-            `- Tenant security deposits: ${formatCurrency(result.securityDepositsHeld)}`,
-            `- Property reserve: ${formatCurrency(result.propertyReserve)}`,
-            `- Unpaid bills: ${formatCurrency(result.unpaidBillsAsOfEnd)}`,
-            `Available for payment: ${formatCurrency(result.availableForPayment)}`,
-          ],
-        },
-      ]);
-      downloadBinaryFile(pdfBytes, 'rental-owner-statement.pdf', 'application/pdf');
-    }
+    void exportFinancialReport(format, {
+      fileBaseName: `rental-owner-statement-${basis.toLowerCase()}`,
+      reportName: 'Rental owner statement',
+      companyHeader: resolveHeaderCompany(reportSettings),
+      filters: [
+        { label: 'Property', value: result.propertyName },
+        { label: 'Owner', value: result.ownerName },
+        { label: 'Period', value: `${result.fromDate} - ${result.toDate}` },
+        { label: 'Accounting Basis', value: result.basis },
+      ],
+      reportMessage,
+      headers: ['Date', 'Account', 'Unit', 'Payer/Payee', 'Memo', 'Amount'],
+      rows: result.transactions.map((t) => [
+        t.date,
+        t.accountName,
+        t.unitLabel,
+        t.payerOrPayee,
+        t.memo,
+        (t.section === 'expense' ? -t.amount : t.amount).toFixed(2),
+      ]),
+      totalsRows: [
+        ['Summary', 'Beginning cash', '', '', '', result.beginningCash.toFixed(2)],
+        ['Summary', 'Additions (Income)', '', '', '', result.additions.toFixed(2)],
+        ['Summary', 'Subtractions (Expenses)', '', '', '', (-result.subtractions).toFixed(2)],
+        ['Summary', 'Ending cash', '', '', '', result.endingCash.toFixed(2)],
+        ['Summary', 'Available for payment', '', '', '', result.availableForPayment.toFixed(2)],
+      ],
+    });
   };
 
   const displayedTransactions = result

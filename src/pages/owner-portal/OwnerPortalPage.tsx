@@ -16,7 +16,11 @@ import {
   loadVerifiedSharedOwnerPdfBytes,
 } from '../../utils/pdfZipGenerator';
 import { loadAndVerifyArtifactBytes } from '../../utils/documentBlobStore';
-import { getOwnerVisiblePropertyFiles } from '../../utils/roleIsolation';
+import {
+  captureAsyncAccessContext,
+  getOwnerVisiblePropertyFiles,
+  revalidateOwnerDocumentAfterAwait,
+} from '../../utils/roleIsolation';
 import type { BatchedReportItem, PropertyFile, SharedOwnerFile } from '../../types/domain';
 
 export const OwnerPortalPage: React.FC = () => {
@@ -150,8 +154,21 @@ export const OwnerPortalPage: React.FC = () => {
       return;
     }
 
-    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
-    const verified = await loadVerifiedSharedOwnerPdfBytes(authorized, capturedEnvId);
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
+    const verified = await loadVerifiedSharedOwnerPdfBytes(
+      authorized,
+      capturedContext.environmentId
+    );
+    const recheck = revalidateOwnerDocumentAfterAwait(
+      capturedContext,
+      useAppStore.getState(),
+      authorized.id,
+      'shared-report'
+    );
+    if (!recheck.ok) {
+      setAccessNotice(recheck.reason);
+      return;
+    }
     if (!verified.ok) {
       setAccessNotice(verified.error);
       return;
@@ -166,13 +183,23 @@ export const OwnerPortalPage: React.FC = () => {
       setAccessNotice('Access denied: this file is not shared with the active owner.');
       return;
     }
-    const capturedEnvId = useAppStore.getState().activeEnvironmentId;
+    const capturedContext = captureAsyncAccessContext(useAppStore.getState());
     const verified = await loadAndVerifyArtifactBytes(
       file.artifactId,
       file.sha256,
       file.title || file.fileName,
-      capturedEnvId
+      capturedContext.environmentId
     );
+    const recheck = revalidateOwnerDocumentAfterAwait(
+      capturedContext,
+      useAppStore.getState(),
+      file.id,
+      'property-file'
+    );
+    if (!recheck.ok) {
+      setAccessNotice(recheck.reason);
+      return;
+    }
     if (!verified.ok) {
       setAccessNotice(verified.error);
       return;
