@@ -1,11 +1,110 @@
-<div align="center">
+# Buildium Training Sandbox
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+An interactive, screen-for-screen independent staff training simulator recreating our documented Buildium trial workflows with fictional data only. Features **Live Mode** (free-form sandbox persisted in `localStorage` + IndexedDB), **Practice Mode** (33 guided, spotlighted lessons across Rentals, Leasing & Files, Maintenance & Tasks, Communication & Role Views, Accounting, and Reports in an isolated namespace), and **Buildium Portfolio Snapshot — December 2026** (52 sanitized trial tables / 3,810 rows in a resettable isolated workspace).
 
-  <h1>Built with AI Studio</h2>
+**Live URL:** `<DEPLOY_URL_HERE>`
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Local Development
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+This repository standardizes on **Bun** (`bun.lock`) with Node.js 22 for Vite, TypeScript, unit tests, and Playwright E2E tests.
 
-</div>
+```bash
+bun install --frozen-lockfile
+bun run dev
+```
+
+Open `http://localhost:3000` in your browser. Visit `/__dev/reset` at any time to restore clean seed data.
+
+## Build & Preview
+
+```bash
+bun run build
+bun run preview
+```
+
+## Verification & Tests
+
+```bash
+bun run lint          # TypeScript typecheck (tsc --noEmit)
+bun run test          # Pure accounting, double-entry ledger, PDF/ZIP immutability, leasing lifecycle, Phase 4.1/4.2 dataset integrity, Phase 5/5.1 operational validation & Phase 6 comm/files/role-isolation unit tests (109 tests)
+bun run build         # Production Vite bundle
+bun run test:e2e      # Playwright E2E flows (24 tests across 9 specs: Golden Paths + Phases 2–6 including Communication, File Details & eSignatures, Resident Center, Owner Portal, Community Calendar & Settings)
+```
+
+## Deployment (Vercel)
+
+This repository includes `vercel.json` with SPA fallback rewrites so deep links (such as `/dashboard`, `/reports/rent-roll`, `/reports/batched`, or `/owner-portal/financials`) resolve cleanly on refresh.
+
+1. Push the repository to GitHub (CI runs automatically via `.github/workflows/ci.yml`).
+2. Import the repository in [Vercel](https://vercel.com/new) with framework preset **Vite** (`bun install --frozen-lockfile`, `bun run build`, output directory `dist`).
+3. Deploy and replace `<DEPLOY_URL_HERE>` above with your live URL.
+
+## Included Modules (Phases 5.1 & 6 Complete)
+
+- **Communication, File Details Viewer, eSignature Documents, Resident Center, Rental Owner Portal, Community Calendar & Settings (Phase 6 — PR #7, PR #8, PR #9, PR #10 & PR #15)**: `Communication → Emails` (`Threads`, `Sent`, `Scheduled (0)`, `Drafts`) + docked `EmailComposerModal` (`Individual`/`Property` recipient picker with `Send` strictly disabled on 0 individuals, `Attach from Buildium` `Account → Rental` filtering, durable auto-save & reload readback) + 7 offline Communication submenus; full-screen `FileDetailsViewer` (verified binary preview, exact 7 Buildium categories, `Cancel` preservation, default-Off `Rental owners`/`Tenants` sharing switches, metadata-only guards); 5-tab `Files → eSignature documents` (`Powered by Dropbox Sign`, read-only disabled settings); independent white-sidebar `Resident Center` (`Home`, `Payments` live `$450.00` ledger balance, isolated `Documents`/`Requests`/`Calendar`) + `Rental Owner` role-switch modal & Owner Portal `Documents`; expanded `Community calendar` (`ADD PROPERTIES (UP TO 15)` chips, `Today`/`<`/`>` month navigation, `Day|Week|Month`, cancelable `Create event` preview, 0 staff tasks); offline `Settings`, `Users` (verified staff vs imported aliases), `User roles` (10 roles), `Import data` (52 tables / 3,810 rows / 40 coupons), and `Add-on services`; +3 Practice Mode exercises (33 total).
+- **Application Shell, Navigation, Global Search & Dashboard (Phases 2, 2.1, 5 & 6)**: Exact Buildium navy rail (`#14364d`), collapsible sidebar, all 13 primary modules, 3 footer modules, all 12 flyouts (78 submenu/action items including scrollable 19-item `Shortcuts`), orange `BUY NOW` non-transactional boundary, `BP` avatar, TopBar Activity Feed + compact `Owner Portal` role switcher + split `N Drafts | + Compose email` dock, live shared-store `Global Search` overlay (including Tasks, Work Orders, Projects, Vendors, Files, Email Drafts), live 6-card `Dashboard`, and updated `Analytics Hub` trial upgrade gate.
+- **Maintenance, Tasks, Vendors, Work Orders, Projects & Open Tasks Report (Phases 5 & 5.1 — PR #6, PR #7, PR #11 & PR #15)**: Store-level atomic operational relationship validation (`src/utils/operationalValidation.ts`), preserved `Unknown` imported operational observations, `Tasks → Incoming requests`, `All tasks`, `My tasks`, `Add task` (`To do` TASK-016, vacant-unit `Resident request` blocker, `Contact request` MAINT-015 routed out of `Incoming requests` into `All tasks`), Task Detail (`Summary` & `Work orders` tabs), `All projects` (`Create project` & non-duplicating task association), shared `Maintenance → Vendors` (+ inline `Add new` vendor & exact missing-insurance warning), `Work orders` (+ standalone blocker & task-linked `Add work order`), and live dynamic `Reports → Open tasks`.
+- **Rentals, Properties, Units, Tenants, Owners & Durable Files (Phases 4 & 4.1)**: Complete `Properties` directory, Lesson 14 Multi-Family `Add property` flow, 9-tab `Property Summary` + required `Year built` `Edit listing information` modal + Notes + IndexedDB-persisted SHA-256-verified `Upload File` modal (`TRAINING-FILES-014.txt`), `Files → All files` directory with `Location: Rental` filtering and fail-closed integrity verification, `Add unit` with auto-appended `- <unitNumber>` street address, Vacant/Occupied `Unit Detail`, 8-tab `Lease Summary` + `Tenants` tab, `Rent roll`, `Lease Ledger`, `Tenants`, `Rental owners`, and `Outstanding balances`.
+- **Leasing & Lease Lifecycle (Phases 4 & 4.1 — PR #12, PR #13 & PR #14)**: `Listings` & unpublished `Listing details`, `Leasing pipeline`, `Prospects`, contact-free `Applicants`, `Draft leases` & `Add lease` / `Add draft lease` (ID-based participant isolation with zero name-matching, atomic validation with zero orphan records, unsigned `Not sent` / `Not executed` drafts excluded from Rent Roll), and `Lease management` across all 6 queues with exact 5 Buildium renewal offer statuses (`Not sent` default), exact 8 `Days left` buckets, status-only `Accepted` persistence, and scheduled Move-Out / Move-In workflows.
+- **Sanitized Portfolio Dataset Integrity & Complete Promotion (Phases 4.1, 4.2, 5, 5.1 & 6 — PR #15)**: Isolated `Live Mode`, `Practice Mode`, `Portfolio 2026` (`Buildium Portfolio Snapshot — December 2026`: all 52 tables / 3,810 rows reconciled with zero fabrication across accounting, operational, communication, role, coupon, configuration, and 13 deeply frozen `Captured trial snapshots`), plus future `task-attempt:*` storage/IndexedDB namespaces with monotonic switch-token concurrency guards.
+- **Accounting, Banking, Partial Bill Payments, Financial Reports, Document Integrity Gate & Isolated Owner Portal (Phases 3, 3.1, 3.2 & 4.1)**: Banking index + unlinked registers, Bills with partial payments & check payments, Lesson 9 Manual Bank Reconciliation, all 8 live dynamic financial reports + double-entry Balance Sheet, 6-step `Batched reports` wizard with real `pdf-lib` merging & SHA-256 IndexedDB immutability, and strictly owner-scoped `Rental Owner Portal`.
+
+## Unverified Accounting Submenus Kept Preview-Only
+
+Per strict trial fidelity rules, no unverified accounting sub-screens were invented. The following 8 `Accounting` submenus remain clean placeholder preview boundaries until corresponding Buildium trial screenshots are captured in `BUILDIUM-TUTORIAL`:
+
+| Submenu Route | Current Status | Trial Screenshots Needed Before Interactive Implementation |
+|---|---|---|
+| `/accounting/financials` | Preview placeholder | Financials overview landing page & property filter bar |
+| `/accounting/general-ledger` | Preview placeholder | General ledger filter card, journal entry modal, and ledger table |
+| `/accounting/recurring-transactions` | Preview placeholder | Recurring transactions list tabs and create-schedule modal |
+| `/accounting/eft-approvals` | Preview placeholder | EFT approvals queue (safe non-transactional trial boundary) |
+| `/accounting/budgets` | Preview placeholder | Budgets list, Add budget form, and monthly grid |
+| `/accounting/chart-of-accounts` | Preview placeholder | Chart of accounts tree/table, Add account modal, and sub-account rules |
+| `/accounting/company-financials` | Preview placeholder | Company financials landing view and filter controls |
+| `/accounting/1099-efiling` | Preview placeholder | 1099-NEC eFiling landing page (safe non-filing trial boundary) |
+
+## Audit & Multi-Phase Documentation
+
+- [Phase 1 Audit & Visual Comparison Standard](docs/phase-01-audit.md)
+- [Phase 2 Implementation Report](docs/phase-02-implementation.md)
+- [Phase 2 Visual Comparison & Fidelity Report](docs/phase-02-visual-comparison.md)
+- [Phase 2.1 Independent Visual Review Corrections](docs/phase-02-1-visual-corrections.md)
+- [Phase 2 Acceptance Test Results](docs/phase-02-acceptance-tests.md)
+- [Phase 3 Implementation Report](docs/phase-03-implementation.md)
+- [Phase 3 Accounting & Reconciliation Verification](docs/phase-03-accounting-verification.md)
+- [Phase 3 Visual Comparison & Fidelity Report](docs/phase-03-visual-comparison.md)
+- [Phase 3 Acceptance Test Results](docs/phase-03-acceptance-tests.md)
+- [Phase 3.1 Integrity, Immutability & Real PDF Corrections](docs/phase-03-1-integrity-corrections.md)
+- [Phase 3.1 Accounting & E2E Test Verification](docs/phase-03-1-accounting-tests.md)
+- [Phase 3.1 Owner Document Isolation & Security Scope](docs/phase-03-1-owner-document-isolation.md)
+- [Phase 3.1 Matched-Viewport Visual Comparison](docs/phase-03-1-visual-comparison.md)
+- [Phase 3.2 Final Document Integrity Gate](docs/phase-03-2-document-integrity-gate.md)
+- [Phase 4 Implementation Report](docs/phase-04-implementation.md)
+- [Phase 4 Visual Comparison & Fidelity Report](docs/phase-04-visual-comparison.md)
+- [Phase 4 Acceptance & Regression Test Results](docs/phase-04-acceptance-tests.md)
+- [Phase 4.1 Rental Corrections, CI Repair & Visual Alignment](docs/phase-04-1-corrections.md)
+- [Phase 4.1 Sanitized Dataset Integration Architecture](docs/phase-04-1-dataset-integration.md)
+- [Phase 4.1 Sanitized Dataset Validation Report](docs/phase-04-1-dataset-validation.md)
+- [Phase 4.1 Practice Mode Verification](docs/phase-04-1-practice-verification.md)
+- [Phase 4.1 Acceptance & Regression Test Results](docs/phase-04-1-acceptance-tests.md)
+- [Phase 4.2 Dataset Integrity Gate](docs/phase-04-2-dataset-integrity-gate.md)
+- [Phase 5 Implementation Report](docs/phase-05-implementation.md)
+- [Phase 5 Maintenance & Work Order Verification (Lesson 15)](docs/phase-05-maintenance-verification.md)
+- [Phase 5 Tasks, Projects, Calendar Separation & Open Tasks Report Verification (Lessons 16 & 20)](docs/phase-05-task-project-verification.md)
+- [Phase 5 Sanitized Dataset Operational Integration](docs/phase-05-dataset-integration.md)
+- [Phase 5 Matched-Viewport Visual Comparison](docs/phase-05-visual-comparison.md)
+- [Phase 5 Acceptance & Regression Test Results](docs/phase-05-acceptance-tests.md)
+- [Phase 5.1 Operational Integrity, Imported Accuracy & Visual Verification](docs/phase-05-1-operational-integrity.md)
+- [Phase 6 Implementation Report](docs/phase-06-implementation.md)
+- [Phase 6 Communication Verification (`COMM-017`)](docs/phase-06-communication-verification.md)
+- [Phase 6 Files, Permissions & eSignatures Verification (Lesson 18)](docs/phase-06-files-permissions-verification.md)
+- [Phase 6 Role Views & Portal Isolation (Lesson 19)](docs/phase-06-role-isolation.md)
+- [Phase 6 Dataset Reconciliation Report](docs/phase-06-dataset-reconciliation.md)
+- [Phase 6 Matched-Viewport Visual Comparison](docs/phase-06-visual-comparison.md)
+- [Phase 6 Acceptance & Regression Test Results](docs/phase-06-acceptance-tests.md)
+- [Phase 7 Readiness Inventory & Deferred Phase 8 Notes](docs/phase-07-readiness-inventory.md)
+- [Buildium Reference Map (`BUILDIUM-TUTORIAL` main + PRs 1–15)](docs/buildium-reference-map.md)
+- [Complete Screen Coverage Matrix](docs/screen-coverage-matrix.md)
+- [Previous-Commit Regression Inventory](docs/regression-inventory.md)
+- [Seven-Phase Implementation Roadmap (+ Deferred Phase 8 Dependencies)](docs/implementation-roadmap.md)

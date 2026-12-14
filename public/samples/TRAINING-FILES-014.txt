@@ -1,0 +1,3 @@
+[TRAINING] Property file verification
+Reference: FILES-014
+Fictional staff training file. No resident or owner information.

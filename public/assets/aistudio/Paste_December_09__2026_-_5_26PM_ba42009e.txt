@@ -1,0 +1,703 @@
+# CHUNK 4 — Accounting module (Banking, Deposits, Reconciliations, Bills) + 4 Accounting lessons
+
+You are building Chunk 4 of **"Buildium Training Sandbox"**. Chunks 1–3 are complete: app shell, routing, primitives, seed store, Rent roll, Lease Ledger + Enter charge + Receive payment + Transaction detail, Practice Mode engine, 4 Rentals lessons.
+
+This chunk adds the **Accounting module** (7 screens + 2 modals) and **4 Accounting lessons**. No new Practice Mode engine work — the engine from Chunk 3 is the contract.
+
+## Standing conventions — do not change
+
+- **`data-testid`**: `<module>.<screen-or-modal>.<element-type>.<identifier>[.<sub-id>]`. Stable forever.
+- **Router manifest** in `src/screens/registry.ts`. Add new routes there; never touch `Sidebar.tsx`.
+- **Seed data additive**: `src/data/*.ts` exports arrays; `createSeedSnapshot()` aggregates. Never restructure existing keys.
+- **Zustand persist** to `buildium-tutorial:state:v1`; practice progress to `buildium-tutorial:practice-progress:v1`.
+- **`SANDBOX_NOW = new Date('2026-12-09T12:00:00')`**. Use for all date math.
+- **Redacted values render clean.**
+- **Passive validator never consumes events** — do not change `usePracticeValidator`.
+
+## Source of truth
+
+Screenshots (repo: `https://github.com/huzshk0707/BUILDIUM-TUTORIAL.git`):
+- `screenshots/08-banking.jpg` — Banking index header only (bank list inferred from #27, #44)
+- `screenshots/priority/26-full-banking-transactions.jpg` — Rent account > Transactions
+- `screenshots/priority/27-full-reconciliation-history.jpg` — Rent account > Reconciliations
+- `screenshots/tenant-payment/06-deposit-first-screen.jpg` — Trust account > Transactions (AFTER deposit saved — this is the outcome state, not initial)
+- `screenshots/tenant-payment/05-deposit-before-save.jpg` — Record deposit modal (scrolled)
+- `screenshots/tenant-payment/07-deposit-details.jpg` — Edit deposit modal
+- `screenshots/vendor-bill/05-unpaid-row.jpg` — Bills > Unpaid bills (with $75 OVERDUE row)
+- `screenshots/vendor-bill/02-blank-bill.jpg` — Record bill modal (empty)
+- `screenshots/vendor-bill/03-vendor-choice.jpg` — Record bill modal (vendor dropdown open)
+- `screenshots/vendor-bill/04-bill-ready.jpg` — Record bill modal (populated)
+- `screenshots/priority/25-full-accounting-menu.jpg` — Accounting flyout (already built in Chunk 1, verify items match)
+
+Labels/values/capitalization exact. Preserve quirks (e.g. `"Setup auto reconciliation"` vs `"Set up auto reconciliation"` — check #28 for the exact string).
+
+## Critical convention: Live Mode default = pre-action state
+
+- **Trust account** starts with **no bank transactions**
+- **`undepositedPayments`** contains `tx-payment-1` ($750, `depositId: null`)
+- **`vendorBills`** contains the $75 OVERDUE bill (matching #52's arrival visual — this is the one exception; the bill is present on arrival because #52 shows it)
+- **`reconciliations`** contains one $0.00 entry for Rent account (matching #28)
+
+The deposit-flow outcome (Trust account DEPS $750 row = #44) is what the learner **produces** via the Record deposit lesson, not what they arrive to. Lesson 6 walks them through producing it.
+
+## Scope — exactly this
+
+### 1. Seed data additions
+
+**`src/data/bankAccounts.ts`** (new):
+```ts
+import type { BankAccount } from '../types/domain';
+export const RENT_ACCOUNT: BankAccount = {
+  id: 'acct-rent', name: 'Rent account', accountType: 'Checking',
+  maskedNumber: '••••1042', propertyIds: ['prop-sample'], isActive: true,
+};
+export const TRUST_ACCOUNT: BankAccount = {
+  id: 'acct-trust', name: 'Trust account', accountType: 'Checking',
+  maskedNumber: '••••8871', propertyIds: ['prop-sample'], isActive: true,
+};
+export const bankAccounts = [RENT_ACCOUNT, TRUST_ACCOUNT];
+```
+
+**`src/data/bankTransactions.ts`** (new):
+```ts
+import type { BankTransaction } from '../types/domain';
+export const BT_RENT_OPENING: BankTransaction = {
+  id: 'bt-rent-1', bankAccountId: 'acct-rent', propertyId: 'prop-sample',
+  date: '12/2/2026', num: 'OTHR', paidBy: 'Sample account', paidTo: '',
+  memo: 'Opening balances entry', paymentAmount: null, depositAmount: 700, cleared: false,
+};
+export const bankTransactions = [BT_RENT_OPENING];
+```
+
+Trust account has **no** bank transactions in seed. Chunk 4's Record deposit lesson will add one at runtime.
+
+**`src/data/reconciliations.ts`** (new):
+```ts
+export const REC_RENT_1: ReconciliationRecord = {
+  id: 'rec-rent-1', bankAccountId: 'acct-rent',
+  statementEndingDate: '10/31/2026', statementEndingBalance: 0, fileCount: 0,
+};
+export const reconciliations = [REC_RENT_1];
+```
+
+**`src/data/vendors.ts`** (new):
+```ts
+export const VND_SAMPLE: Vendor = { id: 'vnd-sample', name: 'Sample vendor', isActive: true };
+export const VND_BUILDIUM: Vendor = { id: 'vnd-buildium', name: 'Buildium', isActive: true };
+export const vendors = [VND_SAMPLE, VND_BUILDIUM];
+```
+
+**`src/data/vendorBills.ts`** (new):
+```ts
+export const BILL_1: VendorBill = {
+  id: 'bill-1',
+  date: '11/18/2026', dueDate: '11/25/2026',
+  vendorId: 'vnd-sample',
+  referenceNumber: 'MC-102',
+  memo: 'Buildium training sample - unpaid repair',
+  applyMarkups: false,
+  status: 'Overdue', hasAlert: false,
+  lineItems: [{
+    id: 'li-1', propertyId: 'prop-sample', unitId: 'property-level',
+    accountId: 'repairs', description: 'Practice repair - leave unpaid', amount: 75,
+  }],
+  totalAmount: 75,
+};
+export const vendorBills = [BILL_1];
+```
+
+**Update `src/data/seed.ts`** — `createSeedSnapshot()` must include:
+- `bankAccounts`, `bankTransactions`, `reconciliations`, `vendors`, `vendorBills`
+- All five use `structuredClone` (or spread-of-spread) so presets don't share references
+
+**Update `src/data/undepositedPayments.ts`** — no change, `tx-payment-1` already seeds from Chunk 2. Note: after Record deposit runs, `undepositedPayments` will hold either an empty array OR a payment with `depositId` set to the deposit's id. Standardize: **the array removes deposited payments entirely**. A "deposited payment" lives on `BankDeposit.paymentTransactionIds` only. Document this in README.
+
+### 2. Banking index — `/accounting/banking`
+
+Header from #8: title `"Banking"`, tabs `"Bank accounts"` (active), `"Credit cards"`.
+
+Since #8 shows only the header, build the bank list using the same `DataTable` primitive as Bills (#52):
+- Columns: `ACCOUNT NAME`, `TYPE`, `LAST RECONCILED`
+- Row 1: `Rent account` | `Checking` | `10/31/2026` (from reconciliations)
+- Row 2: `Trust account` | `Checking` | `—` (no reconciliations)
+- Row click → `/accounting/banking/:accountId/transactions`
+
+Note this is inferred UI (not shown in any screenshot) — mark it in Deviations as inferred.
+
+`Credit cards` tab renders `<PlaceholderPage title="Credit cards" />` on click (state stays on Banking).
+
+### 3. Bank Account Detail — Transactions — `/accounting/banking/:accountId/transactions`
+
+Build from #27 (Rent account state) and #44 (Trust account state).
+
+**Account header:**
+- Title: `"Rent account"` or `"Trust account"`
+- Subtitle: `"Checking"`
+- Right side: `Edit` (link), `Inactivate account` (secondary button), then icon-button group `‹` / `≡` / `›` (renders, no-op)
+
+**Primary tabs:** `Transactions` (active), `Bank Feed`, `Reconciliations`, `Balance breakdown`, `Payment settings`, `Check settings`, `Properties`
+- Clicking non-Transactions tabs → `<PlaceholderPage>` (except Reconciliations which routes to `/accounting/banking/:accountId/reconciliations`)
+
+**Secondary tabs** (only on Transactions): `All transactions` (active), `Check search`
+
+**Action bar:**
+- `Record check` (secondary)
+- `Record deposit` (primary green)
+- `Record other transaction` (secondary)
+- `Print checks` (secondary)
+- `Reconcile account` (secondary)
+- All no-ops except `Record deposit` which opens the Record deposit modal (§4)
+
+**Filter bar:**
+- Dropdowns: `All`, `All (2)`, `Current Year`
+- Disabled dates: `1/1/2026`, `12/31/2026`
+- Right side: `Export` with cloud-download icon (no-op)
+- Match count computed from visible rows
+
+**Notice banner** (only Trust account after deposit): `"You are viewing a filtered list of transactions. Amounts shown here represent only the selected property or owner's portion of the transaction or balance."` — only renders when filter active and >1 property. For single-property seed, render it only on Trust account transactions view.
+
+**Table** (`DataTable`):
+- Columns: `DATE`, `NUM`, `PAID BY`, `PAID TO`, `MEMO`, `PAYMENT`, `DEPOSIT`, `CLR`, `BALANCE`
+- Sortable: `DATE` (default desc)
+- Rent account seed row: `12/2/2026` | `OTHR` | `Sample account` | *(empty)* | `Opening balances entry` | *(empty)* | `$700.00` | *(empty)* | `$700.00`
+- Trust account seed: **no rows** (empty state: `"No transactions yet."`)
+- Balance column: running balance across all rows for that account
+
+**Toast** (only after Record deposit save): green banner at top of page — `[✓] "Added deposit successfully"`. Auto-dismisses after 5s. Only shown once (flag in Zustand, cleared after 5s or route change).
+
+### 4. Record deposit modal — `/accounting/banking/:accountId/transactions?modal=record-deposit`
+
+Full-screen modal per #43. Only opens from Trust account's `Record deposit` button.
+
+**Header:** `[X]` on left, title `"Record deposit"` on right side of header bar
+
+**Body** (scrollable, matching #43's scrolled state):
+- `BANK ACCOUNT *` dropdown, default `Trust account`
+- `DATE *` date input, default `11/6/2026`
+- `MEMO` textarea, default `Lesson 5 deposit of offline rent receipt`
+- `Print deposit slips` checkbox
+- Summary card: `"$750.00"` prominent + `"1 undeposited payment"` subtext (or `"0 undeposited payments"` if none)
+- Section: `"Other deposit items"` with `+ Add another` link (renders, no-op)
+- Section: `"Undeposited payments for Trust account"` — table:
+  - Columns: `DATE`, `PROPERTY - UNIT`, `NAME`, `MEMO`, `CHECK NO.`, `AMOUNT`
+  - Row for `tx-payment-1`: `11/5/2026` | `Sample property / TRAINING-05` | `Practice tenant` | `Lesson 5 offline rent receipt` | *(empty)* | `$750.00`
+  - Checkbox per row (checked by default) + select-all checkbox
+  - If no undeposited payments: show empty state `"No undeposited payments."` and disable Save
+- Attachment dropzone: `"Attachment (1 file up to 1000kb)"`
+
+**Footer** (dark bar): `Save` (primary), `Save & add another` (secondary), `Cancel` (ghost)
+
+**Save behavior** (the critical Chunk 5 dependency):
+1. Validate: bank account required, date required, at least 1 payment selected
+2. Create `BankDeposit`:
+   ```ts
+   {
+     id: `dep-${nextNum}`,
+     bankAccountId: 'acct-trust',
+     date: formDate,
+     memo: formMemo,
+     printDepositSlips: formPrintSlips,
+     paymentTransactionIds: selectedPaymentIds,  // e.g. ['tx-payment-1']
+     otherItems: [],
+     totalAmount: sum of selected payments,
+   }
+   ```
+3. Create matching `BankTransaction`:
+   ```ts
+   {
+     id: `bt-trust-${nextNum}`,
+     bankAccountId: 'acct-trust',
+     propertyId: 'prop-sample',
+     date: formDate,
+     num: 'DEPS',
+     paidBy: 'TRAINING-05',
+     paidTo: '',
+     memo: formMemo,
+     paymentAmount: null,
+     depositAmount: totalAmount,
+     cleared: false,
+     linkedDepositId: deposit.id,
+   }
+   ```
+4. **Remove** the selected payments from `undepositedPayments` (do NOT set `depositId` — remove the entry; see §1 note)
+5. Set toast flag: `"Added deposit successfully"`
+6. Close modal, stay on `/accounting/banking/acct-trust/transactions`
+
+`Save & add another` — same but reopens modal cleared.
+
+### 5. Edit deposit modal — `/accounting/banking/:accountId/transactions?modal=edit-deposit&depositId=:id`
+
+Opened by clicking the DEPS date cell in the Trust account transactions table (date cell for a row where `num === 'DEPS'` and `linkedDepositId` exists → navigates to edit-deposit modal route).
+
+Per #45:
+- Header: `[X]`, title `"Edit deposit"`
+- Body:
+  - `BANK ACCOUNT *` dropdown, pre-selected from deposit
+  - `DATE *` date input, pre-filled
+  - `MEMO` textarea, pre-filled
+  - `TOTAL DEPOSIT AMOUNT` summary card (`$750.00` + `"1 deposited payment"`)
+  - Section `"Other deposit items"` (empty in seed)
+  - Section `"Payments"` — table:
+    - Columns: `DATE`, `PROPERTY - UNIT`, `MEMO`, `CHECK NO.`, `AMOUNT`
+    - Row 1: `11/5/2026` | `Sample property / TRAINING-05` | `Lesson 5 offline rent receipt` | *(empty)* | `$750.00`
+  - Attachment dropzone
+- Footer: `Save` (primary), `Print` (secondary), `Cancel` (ghost), `Delete` (danger, right-aligned)
+
+`Save` — update deposit + linked bank transaction fields (memo, date, printSlips)
+`Cancel` — close
+`Print` — no-op
+`Delete` — removes deposit, removes linked bank transaction, **adds** the payment back to `undepositedPayments` (restoring the pre-deposit state). Confirm dialog skipped (matches screenshot's lack of confirmation).
+
+### 6. Bank Account Detail — Reconciliations — `/accounting/banking/:accountId/reconciliations`
+
+Per #28 (Rent account state):
+- Same account header (title, Checking, Edit, Inactivate account, ‹ ≡ ›)
+- Primary tabs same as §3, `Reconciliations` active
+- Action bar (no secondary tabs on this view):
+  - `Undo last reconciliation` (secondary)
+  - `Reconcile manually` (secondary)
+  - `Set up auto reconciliation` (secondary; #10 shows enabled, #28 shows disabled with spinner. **Default to enabled** — treat #28's disabled state as a transient loading screenshot)
+  - `Reconcile with Buildium AI` (secondary, sparkles icon)
+  - All no-ops this chunk
+- Section heading: `"Completed reconciliations"`
+- Match count: `"1 match"` (computed from `reconciliations.filter(r => r.bankAccountId === accountId).length`)
+- Table:
+  - Columns: `STATEMENT ENDING DATE`, `STATEMENT ENDING BALANCE`, `FILES`
+  - Sortable: `STATEMENT ENDING DATE`
+  - Row 1: `10/31/2026` (blue link, no-op) | `$0.00` | *(empty)*
+- For Trust account: no reconciliations → empty state `"No reconciliations yet."`
+
+### 7. Bills — Unpaid bills — `/accounting/bills/unpaid`
+
+Per #52:
+- Page title: `"Bills"`
+- Match count: `"1 match"` computed from `vendorBills.length`
+- Tabs: `Unpaid bills` (active), `Paid bills`, `Draft bills (0)`, `Owner contributions`
+  - Inactive tabs → `<PlaceholderPage>` inline, route stays
+- Actions:
+  - `Record bill` (primary green) — opens Record bill modal (§8)
+  - `Pay bills` (secondary, chevron) — no-op
+  - `Request owner contribution` (secondary) — no-op
+  - `Approve in bulk` (secondary) — no-op
+  - Ellipsis icon-button — no-op
+- Filter bar:
+  - `Sample property` dropdown
+  - `(3) All` dropdown
+  - `Select...` vendor dropdown
+  - `(4) Overdue, Due, Partially pa...` status dropdown
+  - `Show only bills with alerts` checkbox
+  - `Add filter option` dropdown (empty menu)
+- Table:
+  - Columns: `[sparkles icon]`, `DUE DATE`, `VENDORS`, `MEMO`, `REF NO.`, `AMOUNT`
+  - Sortable: `DUE DATE` (default asc)
+  - Row 1: `[sparkles]` | `11/25/2026` + red `OVERDUE` badge on line 2 | `Sample vendor` | `Buildium training sample - unpaid repair` | `MC-102` | `$75.00`
+  - Row click → no-op this chunk (Chunk 5 could open bill detail; not in scope)
+  - Row ellipsis `...` icon-button in trailing column — no-op
+
+### 8. Record bill modal — `/accounting/bills/unpaid?modal=record-bill`
+
+Split-panel full-screen modal per #49–#51.
+
+**Left pane** (30% width): attachment dropzone
+- Header text: `"Upload and view your attachment here!"`
+- Subtext: `"Limited to 10 files. Max file size is 20MB."`
+- Dropzone: `"Drag & drop files here or browse"`
+- Collapse button `<` (icon-only, top-right of left pane)
+
+**Right pane** (70% width): form
+- Header row: `[X]` left, title `"Record bill"` right
+- Fields (top to bottom):
+  - `DATE *` date input, default `12/9/2026` (today per SANDBOX_NOW)
+  - `DUE *` date input, default `12/9/2026`
+  - `PAY TO *` vendor combobox — typing shows autocomplete dropdown with `Sample vendor` and `Buildium`. On select, populates vendor.
+  - `+ Add Work Order` link (disabled until vendor selected)
+  - `+ Add vendor` link (no-op)
+  - `REFERENCE NUMBER` text input
+  - `MEMO` text input
+  - `Apply bill markups` checkbox with `(i)` tooltip: `"Bill markups automatically apply when this bill is saved."` (tooltip text is invented — mark as inferred in Deviations)
+  - **Item details** table:
+    - Columns: `PROPERTY OR COMPANY`, `UNIT`, `ACCOUNT`, `DESCRIPTION`, `AMOUNT`
+    - Row 1 (empty state): placeholder `Select a property or company` / `Select a unit` / `Select an account` / empty description / `$0.00`
+    - `+ Add lines` button below table
+    - Row-level `X` remove icon (hidden on row 1 when it's the only row)
+- Blue summary bar: `"Total bill amount: $0.00"` — live-computed
+- Footer (dark): `Save` (primary), `Save & View` (secondary), `Save & Add another` (secondary), `Save & Enter charges` (secondary, disabled until valid), `Cancel` (ghost)
+
+**Save behavior**:
+1. Validate: date, due, vendor, ≥1 line item with property, account, and amount > 0
+2. Create `VendorBill`:
+   ```ts
+   {
+     id: `bill-${nextNum}`,
+     date: formDate, dueDate: formDueDate,
+     vendorId: selectedVendorId,
+     referenceNumber, memo, applyMarkups: false,
+     status: dueDate < SANDBOX_NOW ? 'Overdue' : 'Due',
+     hasAlert: false,
+     lineItems: formLineItems.map(...),
+     totalAmount: sum(lineItems.amount),
+   }
+   ```
+3. Append to `vendorBills`
+4. Redirect to `/accounting/bills/unpaid` (Save and Save & View both do this; Save & Add another clears and stays)
+
+### 9. State mutations (`src/store/useAppStore.ts`)
+
+Add:
+```ts
+addBankDeposit: (deposit: BankDeposit, bankTransaction: BankTransaction, removedPaymentIds: string[]) => void;
+updateBankDeposit: (depositId: string, patch: Partial<BankDeposit>) => void;
+deleteBankDeposit: (depositId: string, restorePayments: UndepositedPayment[]) => void;
+addVendorBill: (bill: VendorBill) => void;
+```
+
+All persist via existing `buildium-tutorial:state:v1` middleware.
+
+`addBankDeposit` must:
+- Push to `bankDeposits`
+- Push to `bankTransactions`
+- Filter `undepositedPayments` to exclude `removedPaymentIds`
+
+`deleteBankDeposit` must:
+- Remove from `bankDeposits`
+- Remove the linked bank transaction (find by `linkedDepositId === depositId`)
+- Append `restorePayments` back to `undepositedPayments`
+
+### 10. New practice presets
+
+Extend `src/data/practicePresets.ts`:
+
+```ts
+export type PracticePresetName =
+  | 'default' | 'empty-ledger' | 'after-charge' | 'after-payment'
+  | 'banking-after-deposit' | 'bills-empty';
+```
+
+**`banking-after-deposit`** — Trust account has the deposit, undeposited is empty:
+```ts
+const snapshot = createSeedSnapshot();
+// trust account now has one bank transaction
+snapshot.bankTransactions = [
+  ...snapshot.bankTransactions,
+  {
+    id: 'bt-trust-1', bankAccountId: 'acct-trust', propertyId: 'prop-sample',
+    date: '11/6/2026', num: 'DEPS', paidBy: 'TRAINING-05', paidTo: '',
+    memo: 'Lesson 5 deposit of offline rent receipt',
+    paymentAmount: null, depositAmount: 750, cleared: false, linkedDepositId: 'dep-1',
+  },
+];
+snapshot.bankDeposits = [{
+  id: 'dep-1', bankAccountId: 'acct-trust', date: '11/6/2026',
+  memo: 'Lesson 5 deposit of offline rent receipt', printDepositSlips: false,
+  paymentTransactionIds: ['tx-payment-1'], otherItems: [], totalAmount: 750,
+}];
+snapshot.undepositedPayments = [];
+```
+
+**`bills-empty`** — no vendor bills:
+```ts
+const snapshot = createSeedSnapshot();
+snapshot.vendorBills = [];
+```
+
+Both presets must be deterministic across `createSeedSnapshot()` calls — use `structuredClone` on the base.
+
+### 11. Four Accounting lessons (`src/data/accountingLessons.ts`)
+
+```ts
+export const ACCOUNTING_LESSONS: PracticeLesson[] = [ ... ];
+```
+
+**Lesson 5 — `accounting-review-banking`**
+- Module: accounting
+- Title: `"Review bank account transactions and reconciliation history"`
+- Objective: `"Navigate via Accounting → Banking to Rent account, inspect the transaction register, and review completed reconciliations."`
+- Starting route: `/rentals/rent-roll` (already on a familiar screen)
+- Preset: `default`
+- Steps:
+  1. `nav.sidebar.accounting` — click — "Open the **Accounting** flyout in the left sidebar." — hint: "Accounting is below Leasing."
+  2. `nav.flyout.accounting.banking` — click — "Click **Banking** in the flyout." — hint: "Second item under Financials."
+  3. `accounting.banking.account.rent-account` — click — "Click the **Rent account** row." — hint: "The first account in the table."
+  4. `accounting.bank-detail.table.row.bt-rent-1` — click — "Click the **12/2/2026** opening balance row to inspect it." — hint: "It's the only transaction in the register."
+  5. `accounting.bank-detail.tab.reconciliations` — click — "Click the **Reconciliations** tab." — hint: "Primary tabs above the table, third from left."
+  6. `accounting.reconciliations.table.row.rec-1` — click — "Click the **10/31/2026** reconciliation to acknowledge it." — hint: "The only row in Completed reconciliations."
+
+**Lesson 6 — `accounting-record-deposit`**
+- Title: `"Deposit an undeposited tenant payment into Trust account"`
+- Objective: `"Open Record deposit from Trust account, select the undeposited $750.00 check, save the deposit, and verify the register entry."`
+- Starting route: `/accounting/banking/acct-trust/transactions`
+- Preset: `default` (Trust has no transactions, undeposited has $750)
+- Steps:
+  1. `accounting.bank-detail.action.record-deposit` — click — "Click **Record deposit** in the action bar." — hint: "Second button, green, in the row under the tabs."
+  2. `accounting.deposit-modal.checkbox.row.tx-payment-1` — click — "Select the **11/5/2026** row for the $750 payment." — hint: "Checkbox on the left of the only row in the Undeposited payments table."
+  3. `accounting.deposit-modal.action.save` — click — "Click **Save** to record the deposit." — hint: "The green button in the dark footer bar."
+  4. `accounting.bank-detail.toast.success` — click — "The green toast confirms the deposit was added. Click it to acknowledge." — hint: "Look at the top of the page."
+  5. `accounting.bank-detail.table.row.bt-trust-1` — click — "Click the new **11/6/2026 DEPS** row in the register." — hint: "Only row in the table now."
+
+**Lesson 7 — `accounting-review-deposit`**
+- Title: `"Open and review a saved bank deposit"`
+- Objective: `"Click a DEPS register date to open Edit deposit and verify the linked payment details."`
+- Starting route: `/accounting/banking/acct-trust/transactions`
+- Preset: `banking-after-deposit`
+- Steps:
+  1. `accounting.bank-detail.table.row.bt-trust-1` — click — "Click the **11/6/2026** DEPS row." — hint: "The one transaction in the register."
+  2. `accounting.edit-deposit-modal.summary.total` — click — "Verify the **TOTAL DEPOSIT AMOUNT** shows **$750.00**. Click the card to acknowledge." — hint: "Top-right area of the modal body."
+  3. `accounting.edit-deposit-modal.table.payments` — click — "Verify the **Payments** table shows the $750 payment linked to this deposit. Click the table." — hint: "Bottom half of the modal."
+  4. `accounting.edit-deposit-modal.action.cancel` — click — "Click **Cancel** to close without changes." — hint: "Third button in the dark footer."
+
+**Lesson 8 — `accounting-record-bill`**
+- Title: `"Record a vendor bill and confirm overdue status"`
+- Objective: `"Open Bills, record a $75.00 repair bill for Sample vendor (MC-102), save it, and verify it appears under Unpaid bills with an OVERDUE badge."`
+- Starting route: `/accounting/bills/unpaid`
+- Preset: `bills-empty` (0 vendor bills — the user creates the only one)
+- Steps:
+  1. `accounting.bills.action.record-bill` — click — "Click **Record bill** in the action bar." — hint: "Green button, first in the row."
+  2. `accounting.bill-modal.input.date` — input, expectedValue: `11/18/2026` — "Set the bill DATE to **11/18/2026**." — hint: "Change from the default 12/9/2026."
+  3. `accounting.bill-modal.input.due-date` — input, expectedValue: `11/25/2026` — "Set the DUE date to **11/25/2026**." — hint: "One week after the bill date."
+  4. `accounting.bill-modal.select.vendor` — input, expectedValue: `Sample vendor` — "Type **Sample** in PAY TO and select **Sample vendor** from the dropdown." — hint: "Start typing; the dropdown shows matches."
+  5. `accounting.bill-modal.input.ref-no` — input, expectedValue: `MC-102` — "Set the REFERENCE NUMBER to **MC-102**." — hint: "Under the PAY TO field."
+  6. `accounting.bill-modal.input.memo` — input, expectedValue: `Buildium training sample - unpaid repair` — "Set the MEMO to **Buildium training sample - unpaid repair**." — hint: "Directly below the reference number."
+  7. `accounting.bill-modal.row.0.property` — select, expectedValue: `Sample property` — "In line item row 1, set PROPERTY OR COMPANY to **Sample property**." — hint: "First dropdown in the Item details row."
+  8. `accounting.bill-modal.row.0.unit` — select, expectedValue: `Property level` — "Set UNIT to **Property level**." — hint: "Second dropdown in the row."
+  9. `accounting.bill-modal.row.0.account` — select, expectedValue: `Repairs` — "Set ACCOUNT to **Repairs**." — hint: "Third dropdown in the row."
+  10. `accounting.bill-modal.row.0.description` — input, expectedValue: `Practice repair - leave unpaid` — "Set the DESCRIPTION to **Practice repair - leave unpaid**." — hint: "Text input after ACCOUNT."
+  11. `accounting.bill-modal.row.0.amount` — input, expectedValue: `75` — "Set the AMOUNT to **75**." — hint: "The rightmost cell in the line item row."
+  12. `accounting.bill-modal.action.save` — click — "Click **Save** to record the bill." — hint: "Green button in the dark footer."
+  13. `accounting.bills.table.row.bill-1.overdue-badge` — click — "Click the red **OVERDUE** badge on the new bill to acknowledge it." — hint: "Second line of the DUE DATE cell."
+
+Register the new lessons — `src/data/practiceLessons.ts` exports `PRACTICE_LESSONS` and should re-export with Accounting lessons appended:
+```ts
+import { ACCOUNTING_LESSONS } from './accountingLessons';
+export const PRACTICE_LESSONS: PracticeLesson[] = [
+  ...RENTALS_LESSONS, ...ACCOUNTING_LESSONS,
+];
+```
+
+The Lesson Catalog modal must automatically pick these up (filter by `module === 'accounting'`). No changes to catalog needed.
+
+### 12. Extend required `data-testid` targets
+
+Accounting module — new in this chunk:
+```
+nav.flyout.accounting.banking                     (existing — verify)
+nav.flyout.accounting.bills                       (existing — verify)
+
+accounting.banking.header.title
+accounting.banking.tab.bank-accounts
+accounting.banking.tab.credit-cards
+accounting.banking.table
+accounting.banking.account.rent-account
+accounting.banking.account.trust-account
+
+accounting.bank-detail.header.title
+accounting.bank-detail.header.subtitle
+accounting.bank-detail.action.edit
+accounting.bank-detail.action.inactivate
+accounting.bank-detail.action.prev
+accounting.bank-detail.action.list
+accounting.bank-detail.action.next
+accounting.bank-detail.tab.transactions
+accounting.bank-detail.tab.bank-feed
+accounting.bank-detail.tab.reconciliations
+accounting.bank-detail.tab.balance-breakdown
+accounting.bank-detail.tab.payment-settings
+accounting.bank-detail.tab.check-settings
+accounting.bank-detail.tab.properties
+accounting.bank-detail.subtab.all-transactions
+accounting.bank-detail.subtab.check-search
+accounting.bank-detail.action.record-check
+accounting.bank-detail.action.record-deposit
+accounting.bank-detail.action.record-other
+accounting.bank-detail.action.print-checks
+accounting.bank-detail.action.reconcile-account
+accounting.bank-detail.filter.account
+accounting.bank-detail.filter.scope
+accounting.bank-detail.filter.period
+accounting.bank-detail.filter.export
+accounting.bank-detail.notice.filter-active
+accounting.bank-detail.toast.success
+accounting.bank-detail.table
+accounting.bank-detail.table.col.date
+accounting.bank-detail.table.row.bt-rent-1
+accounting.bank-detail.table.row.bt-trust-1
+
+accounting.reconciliations.action.undo-last
+accounting.reconciliations.action.reconcile-manually
+accounting.reconciliations.action.setup-auto
+accounting.reconciliations.action.reconcile-ai
+accounting.reconciliations.header.match-count
+accounting.reconciliations.table
+accounting.reconciliations.table.col.date
+accounting.reconciliations.table.row.rec-1
+
+accounting.deposit-modal
+accounting.deposit-modal.action.close
+accounting.deposit-modal.select.account
+accounting.deposit-modal.input.date
+accounting.deposit-modal.input.memo
+accounting.deposit-modal.checkbox.print-slips
+accounting.deposit-modal.summary.total
+accounting.deposit-modal.summary.count
+accounting.deposit-modal.section.other-items
+accounting.deposit-modal.section.undeposited
+accounting.deposit-modal.table.undeposited
+accounting.deposit-modal.checkbox.row.tx-payment-1
+accounting.deposit-modal.input.attachment
+accounting.deposit-modal.action.save
+accounting.deposit-modal.action.save-add-another
+accounting.deposit-modal.action.cancel
+
+accounting.edit-deposit-modal
+accounting.edit-deposit-modal.action.close
+accounting.edit-deposit-modal.select.account
+accounting.edit-deposit-modal.input.date
+accounting.edit-deposit-modal.input.memo
+accounting.edit-deposit-modal.summary.total
+accounting.edit-deposit-modal.summary.count
+accounting.edit-deposit-modal.section.other-items
+accounting.edit-deposit-modal.section.payments
+accounting.edit-deposit-modal.table.payments
+accounting.edit-deposit-modal.input.attachment
+accounting.edit-deposit-modal.action.save
+accounting.edit-deposit-modal.action.print
+accounting.edit-deposit-modal.action.cancel
+accounting.edit-deposit-modal.action.delete
+
+accounting.bills.header.title
+accounting.bills.header.match-count
+accounting.bills.tab.unpaid
+accounting.bills.tab.paid
+accounting.bills.tab.draft
+accounting.bills.tab.owner-contributions
+accounting.bills.action.record-bill
+accounting.bills.action.pay-bills
+accounting.bills.action.request-contribution
+accounting.bills.action.approve-bulk
+accounting.bills.filter.property
+accounting.bills.filter.unit
+accounting.bills.filter.vendor
+accounting.bills.filter.status
+accounting.bills.filter.show-alerts
+accounting.bills.filter.add-filter
+accounting.bills.table
+accounting.bills.table.col.due-date
+accounting.bills.table.row.bill-1
+accounting.bills.table.row.bill-1.overdue-badge
+accounting.bills.table.row.bill-2
+
+accounting.bill-modal
+accounting.bill-modal.action.close
+accounting.bill-modal.input.date
+accounting.bill-modal.input.due-date
+accounting.bill-modal.select.vendor
+accounting.bill-modal.input.ref-no
+accounting.bill-modal.input.memo
+accounting.bill-modal.checkbox.apply-markups
+accounting.bill-modal.table
+accounting.bill-modal.row.0.property
+accounting.bill-modal.row.0.unit
+accounting.bill-modal.row.0.account
+accounting.bill-modal.row.0.description
+accounting.bill-modal.row.0.amount
+accounting.bill-modal.action.add-lines
+accounting.bill-modal.summary.total
+accounting.bill-modal.action.save
+accounting.bill-modal.action.save-view
+accounting.bill-modal.action.save-add-another
+accounting.bill-modal.action.save-enter-charges
+accounting.bill-modal.action.cancel
+```
+
+### 13. New files expected
+
+```
+src/data/bankAccounts.ts
+src/data/bankTransactions.ts
+src/data/reconciliations.ts
+src/data/vendors.ts
+src/data/vendorBills.ts
+src/data/accountingLessons.ts
+src/components/domain/accounting/BankAccountHeader.tsx
+src/components/domain/accounting/BankTransactionsTable.tsx
+src/components/domain/accounting/BankReconciliationsTable.tsx
+src/components/domain/accounting/RecordDepositModal.tsx
+src/components/domain/accounting/EditDepositModal.tsx
+src/components/domain/accounting/BillsTable.tsx
+src/components/domain/accounting/RecordBillModal.tsx
+src/pages/accounting/BankingPage.tsx
+src/pages/accounting/BankAccountTransactionsPage.tsx
+src/pages/accounting/BankAccountReconciliationsPage.tsx
+src/pages/accounting/BillsPage.tsx
+```
+
+**Files to modify (additive):**
+- `src/data/seed.ts` — aggregate 5 new arrays
+- `src/data/practicePresets.ts` — 2 new presets
+- `src/data/practiceLessons.ts` — merge `ACCOUNTING_LESSONS`
+- `src/store/useAppStore.ts` — 4 new mutations
+- `src/screens/registry.ts` — register 4 new routes
+- `README.md` — document Chunk 4 + the undeposited-payment-removal convention
+
+**Do NOT modify:**
+- `src/components/layout/Sidebar.tsx`
+- Chunk 1–3 primitives
+- `usePracticeValidator`, `SpotlightOverlay`, `LessonDrawer`, `LessonCatalogModal`, `PracticeModeBar`, `PracticeModeProvider`
+- `src/data/practiceLessons.ts`'s existing `RENTALS_LESSONS` array
+
+### 14. Out of scope
+
+- Pay bills flow (button renders, no-op)
+- Reconcile manually / Reconcile with Buildium AI workflow (buttons render, no-op)
+- Bank Feed tab content
+- Credit cards tab content (placeholder)
+- Paid bills / Draft bills / Owner contributions tabs (placeholder)
+- Check search sub-tab content
+- Adding / editing vendor records (the `+ Add vendor` link is a no-op)
+- Attachment uploads (dropzones render, no-op)
+- Reports — Chunk 5
+- PDF export — Chunk 5
+
+## Acceptance checks
+
+1. `npm install && npm run dev` works. Zero TS/console/build errors. All existing unit tests still pass.
+2. `/__dev/reset` still clears `buildium-tutorial:state:v1`, preserves `buildium-tutorial:practice-progress:v1`.
+3. All Chunk 1–3 acceptance checks still pass (Rent roll, Lease Ledger, Enter charge, Receive payment, Transaction detail overlay, Practice Mode toggle, all 4 Rentals lessons).
+4. Navigate to `/accounting/banking` — shows Banking page with `Bank accounts` / `Credit cards` tabs and a table of 2 accounts.
+5. Click `Rent account` → routes to `/accounting/banking/acct-rent/transactions`. Shows header `Rent account` / `Checking`, tabs, action bar, empty sub-tabs, filter bar, **one row** `12/2/2026 OTHR ... $700.00 ... $700.00`, match count `1 match`.
+6. Click `Reconciliations` tab → `/accounting/banking/acct-rent/reconciliations`. Shows 4 action buttons, `Completed reconciliations` heading, **one row** `10/31/2026 $0.00`, `1 match`.
+7. Navigate to `/accounting/banking/acct-trust/transactions` → shows Trust account with **empty register** (no rows).
+8. Click `Record deposit`:
+   - Modal opens with prefilled date `11/6/2026`, memo `Lesson 5 deposit of offline rent receipt`, summary `$750.00` + `1 undeposited payment`
+   - Undeposited table shows one row for `tx-payment-1`, checkbox checked
+   - Click `Save` → modal closes, toast `Added deposit successfully` appears for ~5s, register now shows one row `11/6/2026 DEPS ... $750.00 ... $750.00`
+   - Open devtools `localStorage.getItem('buildium-tutorial:state:v1')` → `bankDeposits` has 1 entry (`dep-1`), `bankTransactions` has 2 entries (`bt-rent-1`, `bt-trust-1`), `undepositedPayments` is **empty array**
+9. Click the DEPS row's date → opens Edit deposit modal. Shows `$750.00`, `1 deposited payment`, Payments table with 1 row. Click `Cancel` → closes. Click `Delete` (need to re-open and test delete) → deposit + linked bank transaction removed, `undepositedPayments` restored to `[tx-payment-1]`.
+10. `/accounting/bills/unpaid` — shows Bills header, `1 match`, tabs, actions, filter bar, table with **one row** `11/25/2026` + red `OVERDUE` badge | `Sample vendor` | `Buildium training sample - unpaid repair` | `MC-102` | `$75.00`.
+11. Click `Record bill` → modal opens. Fill in the Lesson 8 values. After `Save`:
+    - Redirects to `/accounting/bills/unpaid`
+    - Now shows `2 matches` with the new bill (row `bill-2` in testid, but verify via `document.querySelectorAll('[data-testid^="accounting.bills.table.row.bill-"]').length === 2`)
+    - Devtools: `vendorBills` has 2 entries
+12. Practice Mode — Lesson 5 (`accounting-review-banking`): preset `default`. Walk steps 1–6. Completes. `practice-progress:v1` marks it done.
+13. Practice Mode — Lesson 6 (`accounting-record-deposit`): preset `default`. Trust account starts empty, `Record deposit` produces the deposit. Completes. **Verify `undepositedPayments` is empty after this lesson completes.** This is the same data contract Chunk 5 will consume.
+14. Practice Mode — Lesson 7 (`accounting-review-deposit`): preset `banking-after-deposit`. Trust account starts with the DEPS row. `Edit deposit` opens, `Cancel` closes. Completes.
+15. Practice Mode — Lesson 8 (`accounting-record-bill`): preset `bills-empty`. Unpaid bills starts empty, `Record bill` produces the OVERDUE bill. Completes. `vendorBills` has exactly 1 entry.
+16. The Lesson Catalog modal now shows **8 lessons** (4 Rentals + 4 Accounting) with the Accounting tab populated.
+17. All new `data-testid` targets from §12 present. Verify: `Array.from(document.querySelectorAll('[data-testid]')).filter(e => e.dataset.testid?.startsWith('accounting.')).length >= 90`.
+18. `Sidebar.tsx` still has zero hardcoded routes — all new routes come from `registry.ts`.
+19. All 4 Rentals lessons still complete end-to-end after Chunk 4 (spot-check Lesson 2 and Lesson 4).
+
+## Output format — exactly this
+
+1. **Pre-flight**: numbered assumptions
+2. **File list**: created/modified
+3. **Code**: full file contents
+4. **Acceptance results**: 19 checks, `PASS`/`FAIL` + one line each
+5. **Deviations**: any departures + why
+6. **Continuity check** — paste verbatim:
+   - `JSON.stringify(JSON.parse(localStorage.getItem('buildium-tutorial:state:v1')).state.undepositedPayments)` after running Lesson 6 — must be `[]`
+   - `JSON.stringify(JSON.parse(localStorage.getItem('buildium-tutorial:state:v1')).state.bankTransactions)` after running Lesson 6 — must have `bt-trust-1` with `linkedDepositId: 'dep-1'`
+   - `JSON.stringify(JSON.parse(localStorage.getItem('buildium-tutorial:state:v1')).state.vendorBills)` after running Lesson 8 — must have exactly 1 bill with `totalAmount: 75`
+7. **Validator proof** — for Lessons 6 and 8 (the two form-heavy lessons), paste the `window.__practiceValidatorLog` filtered to those lessons' ids. Show at least one `matched: false` and one `matched: true` per lesson.
+8. **Ready for Chunk 5**: `yes`/`no` + blockers
+
+Start with Pre-flight, then File list, then Code.

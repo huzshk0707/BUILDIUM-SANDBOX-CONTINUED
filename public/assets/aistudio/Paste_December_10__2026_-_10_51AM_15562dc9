@@ -1,0 +1,745 @@
+# CHUNK 5 — Reports module (5 screens + Export dialog + PDF preview) + 5 Reports lessons
+
+You are building Chunk 5 of **"Buildium Training Sandbox"**. Chunks 1–4 are complete: app shell, routing, primitives, seed store, Rent roll, Lease Ledger + Enter charge + Receive payment + Transaction detail, Practice Mode engine, 4 Rentals lessons, Accounting module (Banking, Deposits, Reconciliations, Bills), 4 Accounting lessons.
+
+This chunk adds the **Reports module** — the largest remaining piece — and **5 Reports lessons**. No new Practice Mode engine work.
+
+## Standing conventions — do not change
+
+- **`data-testid`**: `<module>.<screen-or-modal>.<element-type>.<identifier>[.<sub-id>]`. Stable forever.
+- **Router manifest** in `src/screens/registry.ts`. New routes there. Never touch `Sidebar.tsx`.
+- **Seed data additive**: `src/data/*.ts` exports arrays; `createSeedSnapshot()` aggregates. Never restructure existing keys.
+- **Zustand persist** to `buildium-tutorial:state:v1`; practice progress to `buildium-tutorial:practice-progress:v1`.
+- **`SANDBOX_NOW = new Date('2026-12-09T12:00:00')`**. Use for all date math.
+- **Redacted values render clean.**
+- **Passive validator never consumes events** — `usePracticeValidator` is unchanged.
+
+## Pre-flight decisions
+
+**Market rent seed adjustment**: Update `src/data/units.ts` — change `unit-a.marketRent` from `1100` to `1350`. This makes the Rent roll report Summary compute `Market rent = $2,500.00` matching screenshot #24, while leaving the visible Rent roll working list unchanged (it reads `lease.rentAmount`, a different field). If you decide not to, note it under Deviations and expect Summary to show $2,250.00.
+
+**Report computations live in `src/utils/reportComputations.ts`** as pure functions. Chunk 6 will add unit tests; write them testable now.
+
+## Source of truth
+
+Screenshots (repo: `https://github.com/huzshk0707/BUILDIUM-TUTORIAL.git`):
+- `screenshots/04-reports.jpg` — Reports Catalog header crop
+- `screenshots/priority/19-full-report-catalog.jpg` — full Reports Catalog (Favorites)
+- `screenshots/priority/20-full-rent-roll-search.jpg` — search "rent roll"
+- `screenshots/priority/29-full-cash-search.jpg` — search "cash flow"
+- `screenshots/priority/35-full-unpaid-search.jpg` — search "unpaid bills"
+- `screenshots/vendor-bill/06-report-search.jpg` — near-duplicate of #35
+- `screenshots/priority/21-full-rent-roll-form.jpg` — Rent roll report pre-run
+- `screenshots/priority/22-full-rent-roll-details.jpg` — Rent roll report Details tab
+- `screenshots/priority/23-full-rent-roll-summary.jpg` — Rent roll report Summary tab
+- `screenshots/priority/24-full-rent-roll-balance-due.jpg` — Rent roll scrolled right
+- `screenshots/06-rent-roll-filters.jpg` — Rent roll filter crop
+- `screenshots/07-rent-roll-results-columns.jpg` — column header crop
+- `screenshots/priority/38-balance-due-close.jpg` — rightmost column headers
+- `screenshots/priority/03-cash-flow-default.jpg` — Cash flow statement pre-run
+- `screenshots/priority/06-cash-interval.jpg` — Interval dropdown open
+- `screenshots/priority/07-cash-unit.jpg` — Unit dropdown open
+- `screenshots/priority/31-full-cash-property.jpg` — Properties dropdown open
+- `screenshots/priority/32-full-cash-date.jpg` — Date Range dropdown open
+- `screenshots/priority/33-full-cash-ready.jpg` — configured, ready
+- `screenshots/priority/34-full-cash-result.jpg` — results
+- `screenshots/priority/12-unpaid-vendor.jpg` — Vendor dropdown open
+- `screenshots/priority/13-unpaid-include.jpg` — Include dropdown open
+- `screenshots/priority/14-unpaid-as-of.jpg` — As Of dropdown open
+- `screenshots/priority/15-unpaid-add-filters.jpg` — Add filters popover open
+- `screenshots/priority/18-unpaid-pdf-menu.jpg` — Export dropdown (no results)
+- `screenshots/priority/37-full-unpaid-result.jpg` — no-results banner full screen
+- `screenshots/vendor-bill/07-report-ready.jpg` — Unpaid bills configured
+- `screenshots/vendor-bill/08-report-result.jpg` — Unpaid bills results
+- `screenshots/vendor-bill/09-portrait-menu.jpg` — Export dropdown with icons (results exist)
+- `screenshots/priority/18b-unpaid-export-preview.jpg` — Export dialog (no results / disabled)
+- `screenshots/vendor-bill/10-export-preview.jpg` — Export dialog (PDF preview)
+- `screenshots/vendor-bill/11-exported-pdf-page-1.png` — the PDF page itself
+- `screenshots/tenant-payment/08-aging-before-run.jpg` — Delinquent tenants pre-run
+- `screenshots/tenant-payment/09-aging-result.jpg` — Delinquent tenants results
+
+Labels/values/capitalization exact. Preserve quirks (`"by for"` typo in "Cash flow statement consolidated" description, `"TRAINI"` / `"NG-05"` wrap in #47 is layout not data).
+
+## Scope — exactly this
+
+### 1. Seed additions
+
+**`src/data/reportCatalog.ts`** (new):
+```ts
+export interface ReportCatalogItem {
+  id: string;
+  slug: string;              // URL segment, e.g. 'rent-roll'
+  title: string;
+  description: string;
+  category: 'Financial' | 'Rental' | 'Property' | 'Transaction' | 'Compliance' | 'Task' | 'Administrative';
+  isFavorite: boolean;
+  isImplemented: boolean;
+}
+
+export const REPORT_CATALOG: ReportCatalogItem[] = [
+  { id: 'rep-rent-roll', slug: 'rent-roll', title: 'Rent roll',
+    description: 'Rent balance due by property and tenant, i.e. lease date, market rent, recurring rent, credit, and deposits held.',
+    category: 'Rental', isFavorite: true, isImplemented: true },
+  { id: 'rep-cash-flow', slug: 'cash-flow-statement', title: 'Cash flow statement',
+    description: 'Changes in cash by property during a specified time frame.',
+    category: 'Financial', isFavorite: false, isImplemented: true },
+  { id: 'rep-cash-flow-consolidated', slug: 'cash-flow-statement-consolidated',
+    title: 'Cash flow statement consolidated',
+    description: 'Total changes in cash by for selected properties during a specified time frame.',
+    category: 'Financial', isFavorite: false, isImplemented: false },  // preserve "by for" typo
+  { id: 'rep-unpaid-bills-property', slug: 'unpaid-bills-by-property',
+    title: 'Unpaid bills by property',
+    description: 'Unpaid bills and unused credits by property as of a specific date.',
+    category: 'Financial', isFavorite: false, isImplemented: true },
+  { id: 'rep-unpaid-bills-vendor', slug: 'unpaid-bills-by-vendor',
+    title: 'Unpaid bills by vendor',
+    description: 'Unpaid bills and unused credits by vendor as of a specific date.',
+    category: 'Financial', isFavorite: false, isImplemented: false },
+  { id: 'rep-delinquent-tenants', slug: 'delinquent-tenants', title: 'Delinquent tenants',
+    description: 'Tenants with outstanding ledger balances as of a specific date.',
+    category: 'Rental', isFavorite: false, isImplemented: true },
+];
+export const reportCatalog = REPORT_CATALOG;
+```
+
+**`src/data/cashFlowRecords.ts`** (new):
+```ts
+export const CASH_FLOW_SAMPLE: CashFlowPeriodRecord = {
+  id: 'cf-sample-2026-11',
+  propertyId: 'prop-sample',
+  unitIds: ['unit-a', 'unit-b', 'unit-training-05'],
+  periodLabel: '11-2026',
+  fromDate: '11/1/2026',
+  toDate: '11/30/2026',
+  basis: 'Cash',
+  netIncome: 1495.95,
+  cashPeriodStart: 6650.00,
+  cashPeriodEnd: 8145.95,
+};
+export const cashFlowRecords = [CASH_FLOW_SAMPLE];
+```
+
+Update `src/data/seed.ts` — include `reportCatalog` and `cashFlowRecords`.
+
+Update `src/data/units.ts` — `unit-a.marketRent`: `1100` → `1350` (see Pre-flight).
+
+**Live Mode default state**:
+- `vendorBills` = `[BILL_1]` ($75, OVERDUE) — matches #52
+- `lease-training-05.ledgerEntries` = `[CHARGE_1, PAYMENT_1]` ($450 balance) — matches #41
+- `cashFlowRecords` = `[CASH_FLOW_SAMPLE]` — matches #34
+- `reportCatalog` — all 6 reports visible, `Rent roll` favorited
+
+### 2. Shared report components
+
+**`src/components/domain/reports/ReportFilterCard.tsx`**:
+- Wraps the filter form area below breadcrumb header
+- Green accent bar at top (subtle, 2px, from #22)
+- Optional `Help article` link (top-left, blue underline)
+- Optional `[funnel icon] Add filters` button (top-right of a sub-row, for Unpaid bills)
+- Slot for form fields (`children`)
+- Slot for `REPORT MESSAGE` text input at bottom: placeholder `"Add a message to be included in the report"`
+- Footer action bar (right-aligned): `Customize` (secondary, chevron), `[custom-report icon] Save as custom report` (secondary), `Export` (secondary, chevron) — opens menu, `Run report` (primary green)
+- `onRunReport` handler; `onExport(option)` handler; both required
+- Export menu options: `PDF - Portrait (.pdf)`, `PDF - Landscape (.pdf)`, `Excel (.xlsx)`, `Comma-separated (.csv)` — with file-type icons when results exist (per #56), **without** icons when no results (per #18). If `hasResults=false`, disable all options except keep menu open (matching #18's appearance; user clicking disabled item = no-op)
+
+**`src/components/domain/reports/ReportResultsCard.tsx`**:
+- Container for results below the filter card
+- Top-right: print icon-button (renders, no-op)
+- Optional tabs slot: `Details` (active), `Summary` — only for reports that have both (#22, #23 shows Rent roll has both; #55 for Unpaid bills has both; #47 for Delinquent is Details only)
+- Slot for table (`children`)
+- Slot for `emptyBanner` (the "Your selection did not produce any results..." alert) — renders inside the card, replacing the table area
+
+**`src/components/domain/reports/ReportCatalogDirectory.tsx`**:
+- Left sidebar of `/reports` page
+- Section `Standard` heading above the category list
+- Categories: `[star icon] Favorites` (active by default), `[custom-report icon] Custom reports`, `Financial`, `Rental`, `Property`, `Transaction`, `Compliance`, `Task`, `Administrative`
+- Below list: report cards in the selected category
+- Search filters both the category list AND the report cards
+
+**`src/components/domain/reports/ExportReportDialog.tsx`**:
+- Center modal, `max-width: ~900px`, height ~90vh
+- Title bar: `Export report` + `[X]` close
+- Left column (~220px): `ORIENTATION` dropdown (Portrait/Landscape), `SCALE` dropdown (Fit to width / others), `SHOW GRID LINES` checkbox, `[Export]` button (primary green) at bottom, `[Cancel]` link
+- Right column (~660px): embedded PDF viewer chrome
+  - Toolbar: `[≡]`, `1 / 1`, `[-]`, `71%`, `[+]`, `[fit to page]`, `[rotate]`, `[annotate]`, `[undo]`, `[redo]`, `[add]`, `[download]`, `[print]`, `[more ⋮]`
+  - Page canvas: renders `<UnpaidBillsPdfPreview>` centered on gray background
+- **If report has no results**: modal shows disabled state per #19 — all inputs disabled, `[Export]` button disabled, alert banner `"Your selection did not produce any results. Make sure that you've selected a property and/or change your search criteria."` above the left column
+- **If report has results**: modal shows active state per #57 with the PDF preview
+
+**`src/components/domain/reports/UnpaidBillsPdfPreview.tsx`**:
+- HTML/CSS replica of #58
+- Header: `Buildium Sandbox` (left, bold), `Sample Reports` (top-right, small)
+- Title: `Unpaid Bills By Property` (large, centered or left — match #58)
+- Subtitle: `For Sample property` / `As of 11/30/2026`
+- Section header: `Sample property`
+- Table 1 columns: `Date`, `Vendor`, `Ref. No`, `Description`, `Due Date`, `Total`, `Aged Amounts` (spanning `Current`, `1-30 Days`, `31-60 Days`, `Over 60 Days`)
+- Row 1: `11/18/2026` | `Sample vendor` | `MC-102` | `Practice repair - leave unpaid` | `11/25/2026` | `$75.00` | *(empty)* | `75.00` | *(empty)* | *(empty)*
+- Subtotal: `Total for Sample property` | `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+- Table 2 columns: `Property or Company`, `Total`, `Aged Amounts` (spanning `Current`, `1-30 Days`, `31-60 Days`, `Over 60 Days`)
+- Row: `Sample property` | `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+- Total: `Grand total` | `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+- Footer: `Generated 12/09/2026 11:12:53` (left), `Page 1 of 1` (right)
+- Print button in toolbar calls `window.print()` — CSS `@media print` styles hide everything except the PDF page for real print-to-PDF
+- Props: `{ propertyName, asOfDate, rows, summaryRows, generatedAt }` — reusable for other reports later (only Unpaid bills uses it now)
+
+### 3. Reports Catalog — `/reports`
+
+Two-column layout per #20.
+
+**Header:**
+- Title: `Reports`
+- Tabs: `Individual reports` (active), `Batched reports` — Batched → `<PlaceholderPage>` inline
+- Right action: `Report settings` (secondary, no-op)
+- Search bar below: placeholder `"Search by title or description to find a report"`, magnifier icon, clear-X when text present
+- Right pane header: `Favorite reports` (when Favorites selected), or `{Category} reports` (when other category selected), or `Results` (when searching — tooltip `Reports` on hover per #21)
+
+**Left column** (~280px):
+- Category list per `ReportCatalogDirectory` (§2)
+
+**Right column:**
+- Report cards, one per row
+- Each card: star icon (filled yellow if favorited, outline if not) + title (link) + description
+- Click → navigate to `/reports/{slug}`
+- For `isImplemented: false` reports → navigate to `/reports/{slug}` which renders `<PlaceholderPage title="{report title}" />`
+
+**Search behavior:**
+- When search text present, left categories collapse to just the list (no active highlight per #21), right pane shows filtered results from ALL categories
+- Clear search restores Favorites view
+
+**Favorites:** `Rent roll` is favorited by default. Clicking star toggles favorite (persists in `useAppStore` — add `reportFavorites: string[]` state slice).
+
+**Note:** No report detail page exists for `cash-flow-statement-consolidated`, `unpaid-bills-by-vendor`, or any non-seeded report. All route to `<PlaceholderPage>`.
+
+### 4. Rent roll report — `/reports/rent-roll`
+
+**Breadcrumb:** `Reports > Rent roll` (link to `/reports`)
+
+**Subtitle:** `"Rent balance due by property and tenant, i.e. lease date, market rent, recurring rent, credit, and deposits held."`
+
+**Filter form** (via `ReportFilterCard`):
+- Row 1: `Help article` link (top-left), `[funnel] Add filters` button (top-right, no-op — options not shown in screenshot)
+- Row 2 fields:
+  - `PROPERTIES` dropdown — default `All rentals`, options: `All rentals`, `Sample property`
+  - `UNIT` dropdown — disabled, displays `All Units (1)` (or `All (2)` per #23 — use `All (2)`)
+  - `AS OF` dropdown — default `Current date`, options: `Current date`, `Custom date`
+  - Date input — default `12/9/2026`, disabled when "Current date" selected
+  - `LEASE STATUS` dropdown — display `All (3)` (all three statuses selected)
+  - `CURRENT LEASE (SELECT ONE OR BOTH)` checkboxes: `Fixed` (checked), `At will` (checked)
+  - `BALANCES (SELECT ONE OR MORE)` checkboxes: `Outstanding` (checked), `Zero` (unchecked), `Credit` (unchecked)
+  - `[info icon]` next to a label (no-op tooltip)
+- `REPORT MESSAGE` text input at bottom
+- Footer: `Customize`, `Save as custom report`, `Export`, `Run report` per §2
+
+**Results** (via `ReportResultsCard`):
+- Shown only after `Run report` clicked
+- Tabs: `Details` (default active), `Summary`
+- **Details tab** (per #22, #24):
+  - Table: columns `Unit`, `Tenants`, `Lease Start`, `Lease End`, `Bed/Bath`, `Rent Cycle`, `Rent Start`, `Rent`, `Recurring` group bar → `Charges`, `Credits`, `Total`, then `Deposits Held`, `Prepayments`, `Balance Due`
+  - Property group header row: `Sample property` (bold)
+  - Data rows from leases A + B:
+    - Row 1: `A` | `Sample resident` | `4/1/2026` | `3/31/2027` | `- / -` | `Monthly` | `4/1/2026` | `1,100.00` | *(recurring charges — empty or from ledger)* | `0.00` | `1,100.00` | `0.00` | `0.00` | `1,100.00`
+    - Row 2: `B` | `Sample resident` | `3/1/2026` | `2/28/2027` | `- / -` | `Monthly` | `3/1/2026` | `1,150.00` | `...` | `0.00` | `1,150.00` | `0.00` | `0.00` | `1,150.00`
+  - Column values marked with **blue link style** (per #24): all currency cells in `Rent`, `Charges`, `Credits`, `Total`, `Balance Due` — rendered as clickable `<button>` for testid targeting, click is no-op
+  - Match count above table (computed): `2 matches`
+- **Summary tab** (per #23):
+  - Heading: `Grand totals`
+  - Column: `Amount`
+  - Rows:
+    - `Market rent` → `$2,500.00` (requires `unit-a.marketRent = 1350`; if left as 1100 → $2,250.00 and note deviation)
+    - `Rent` → `$2,250.00`
+    - `Recurring charges` → `$0.00`
+    - `Recurring credits` → `$0.00`
+    - `Deposits held` → `$0.00`
+    - `Prepayments` → `$0.00`
+    - `Balance due` → `$2,250.00`
+- No-results state: not applicable to Rent roll (2 leases always match). If filters narrow to zero, show standard empty state.
+
+**Report computation** (`computeRentRollReport(leases, units)` in `reportComputations.ts`):
+- Details rows: one per active lease, joined with unit + tenant
+- Summary: sum of `unit.marketRent` for active leases (Market rent), sum of `lease.rentAmount` (Rent), sum from ledger allocations (Charges/Credits), sum of `lease.depositsHeld ?? 0` (Deposits held), etc.
+
+### 5. Cash flow statement — `/reports/cash-flow-statement`
+
+**Breadcrumb:** `Reports > Cash flow statement`
+
+**Subtitle:** `"Changes in cash by property during a specified time frame."`
+
+**Filter form** per #11:
+- Row 1: `Help article`
+- Row 2:
+  - `PROPERTIES OR COMPANY` dropdown — default `All`, options: grouped `RENTAL PROPERTIES` → `Sample property`, `RENTAL OWNERS` → `Owner hidden`; also `All`
+  - `UNIT` dropdown — default `All (2)` (or `All (3)` if unit-training-05 is counted — use `All (3)`)
+  - `DATE RANGE` dropdown — default `Year to Date`, options: `Year to Date`, `Current Month`, `Current Quarter`, `Current Year`, `Last Month`, `Last Quarter`
+  - `FROM` date — `1/1/2026` disabled (follows DATE RANGE)
+  - `TO` date — `12/9/2026` disabled
+  - `INTERVAL` dropdown — default `Quarter`, options: `Month`, `Quarter`, `Year`, `None`
+  - `ACCOUNTING BASIS` radio: `Cash` (default selected), `Accrual`
+  - `INCLUDE` checkbox: `Show net income details` (unchecked)
+  - `[info icon]`
+- `REPORT MESSAGE` text input
+- Footer action bar
+
+**Dropdown behavior**:
+- When `PROPERTIES OR COMPANY` opens (per #31): grouped dropdown with headers `RENTAL PROPERTIES` and `RENTAL OWNERS`
+- When `DATE RANGE` opens (per #32): flat list of 6 options
+- When `INTERVAL` opens (per #12): flat list `Month`, `Quarter`, `Year`, `None`
+- When `UNIT` opens (per #13): multi-select with search, checkboxes `All (3)`, `Property Level`, `A`, `B`, clear-X when selected
+
+**Results** (after `Run report`):
+- Table with single period column per #34:
+  - Column header: `11-2026` (computed from `fromDate` + `toDate` + `interval`)
+  - Property group header: `Sample property`
+  - Section: `Operating activities`
+  - Rows:
+    - `Net Income` → `$1,495.95`
+    - `Net cash provided - Operating activities` → `$1,495.95` (indented, bold)
+    - `Net increase (decrease) in cash` → `$1,495.95` (bold)
+    - `Cash as of period start` → `$6,650.00`
+    - `Cash as of period end` → `$8,145.95` (bold)
+
+**Report computation** (`computeCashFlowStatement(cashFlowRecords, filters)` in `reportComputations.ts`):
+- Match `periodLabel` to selected interval + date range
+- For `Last Month` + `SANDBOX_NOW 12/9/2026` → matches `CASH_FLOW_SAMPLE`
+- Return rows from seed or empty rows if no match
+
+**Date range → from/to resolution:**
+- `Year to Date` → 1/1/2026–12/9/2026
+- `Current Month` → 12/1/2026–12/9/2026
+- `Current Quarter` → 10/1/2026–12/9/2026
+- `Current Year` → 1/1/2026–12/9/2026
+- `Last Month` → 11/1/2026–11/30/2026
+- `Last Quarter` → 7/1/2026–9/30/2026
+
+### 6. Unpaid bills by property — `/reports/unpaid-bills-by-property`
+
+**Breadcrumb:** `Reports > Unpaid bills by property`
+
+**Subtitle:** `"Unpaid bills and unused credits by property as of a specific date."`
+
+**Filter form** per #54:
+- Row 1: `Help article` + `[funnel] Add filters` (this opens the Add filters popover per #17 — see below)
+- Row 2:
+  - `PROPERTIES` dropdown — default `Sample property`
+  - `VENDOR` dropdown — default `Sample vendor (1)` (multi-select with search per #14)
+  - `AS OF` dropdown — default `Custom date`, options per #16: `Choose an option`, `Current date`, `Day of current month`, `Day of previous month`, `Last day of current quarter`, `Last day of previous quarter`, `Custom date` (visible only when scrolled)
+  - Date input — `11/30/2026` (enabled when Custom date)
+  - `INCLUDE` dropdown — default `Inactive properti... (1)` — multi-select with search per #15; options: `All (4)` (indeterminate), `Inactive properties` (checked), `Only include properties where bills exceed ending cash balance` (unchecked), `Ending cash balance` (unchecked), `Available cash balance` (unchecked)
+  - `[info icon]`
+- `REPORT MESSAGE` text input
+- Footer action bar
+
+**Add filters popover** (per #17):
+- Trigger: `[funnel] Add filters` button
+- Contents: search input (placeholder `Search`), options `Aged amounts`, `Total amount`
+- Clicking an option adds a filter row to the form; both no-ops this chunk (visual only)
+- Popover closes on option click or outside click
+
+**Results** — two states:
+
+**No-results state** (per #18, #36):
+- When `Run report` clicked and computed rows are empty
+- Full-width red alert banner inside `ReportResultsCard`:
+  `"Your selection did not produce any results. Make sure that you've selected a property and/or change your search criteria."`
+- No table rendered
+- `Export` menu still opens (per #18) but all options disabled
+
+**Results state** (per #55):
+- Tabs: `Details` (active), `Summary`
+- **Details tab**:
+  - Table columns: `Date`, `Vendor`, `Ref. No`, `Description`, `Due Date`, `Total`, `Aged Amounts` group bar (`Current`, `1-30 Days`, `31-60 Days`, `Over 60 Days`)
+  - Property group: `Sample property`
+  - Row 1: `11/18/2026` | `Sample vendor` | `MC-102` | `Practice repair - leave unpaid` | `11/25/2026` | `$75.00` | *(empty)* | `75.00` | *(empty)* | *(empty)*
+  - Subtotal: `Total for Sample property` | `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+  - Match count: `1 match`
+  - **Description** shows `"Practice repair - leave unpaid"` (from `lineItems[].description`, per #55) — NOT the bill memo
+- **Summary tab**:
+  - Rows:
+    - `Sample property` → `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+    - `Grand total` → `$75.00` | `$0.00` | `$75.00` | `$0.00` | `$0.00`
+
+**Aging logic** (`computeUnpaidBillsByProperty(vendorBills, vendors, filters)`):
+- For each `vendorBills` where `status !== 'Paid'` and matches filters:
+  - Compute days past due: `(asOfDate - dueDate) / 86400000`
+  - `daysPastDue <= 0` → `Current`
+  - `1 <= daysPastDue <= 30` → `1-30 Days`
+  - `31 <= daysPastDue <= 60` → `31-60 Days`
+  - `daysPastDue > 60` → `Over 60 Days`
+- For $75 bill: due 11/25/2026, asOf 11/30/2026 → 5 days past → `1-30 Days` bucket ✓
+
+**Export menu behavior:**
+- If no results: menu items have NO file icons, and are disabled (per #18)
+- If results: menu items have file icons (PDF red, Excel green, CSV gray) per #56
+- Clicking `PDF - Portrait (.pdf)` opens Export dialog (§7)
+
+**Filters that trigger no-results**: Vendor = `Buildium (1)` instead of `Sample vendor (1)` → no bills for Buildium → empty results. Matches Lesson 3's flow.
+
+### 7. Export report dialog — `/reports/unpaid-bills-by-property?modal=export`
+
+Opened when user clicks `PDF - Portrait (.pdf)` from the Export menu.
+
+- Modal opens (§2's `ExportReportDialog`)
+- If `hasResults`:
+  - Left column interactive, `[Export]` enabled
+  - Right column shows `UnpaidBillsPdfPreview` rendered with the current report's rows
+- If no results:
+  - Left column disabled, alert banner shown, `[Export]` disabled (per #19)
+  - Right column either empty or shows a "No results to preview" message
+- `[Export]` button → triggers `window.print()` on the PDF preview (real print-to-PDF output)
+- `[Cancel]` or `[X]` → close modal, navigate to `/reports/unpaid-bills-by-property`
+
+`print()` CSS: `@media print { body > *:not(.pdf-print-target) { display: none; } .pdf-print-target { ... } }` — only the PDF page prints.
+
+### 8. Delinquent tenants — `/reports/delinquent-tenants`
+
+**Breadcrumb:** `Reports > Delinquent tenants`
+
+**Subtitle:** `"Tenants with outstanding ledger balances as of a specific date."`
+
+**Filter form** per #46:
+- Row 1: `Help article` + `[funnel] Add filters`
+- Row 2:
+  - `PROPERTIES` dropdown — default `Sample property`
+  - `UNIT` dropdown — default `TRAINING-05 (1)`
+  - `AS OF` dropdown — default `Custom date`
+  - Date input — `11/30/2026`
+  - `TENANT STATUS` dropdown — default `Active (1)`
+  - `TENANT DETAILS` checkboxes: `Phone #` (unchecked), `Email` (unchecked), `Balance details` (unchecked)
+  - `INCLUDE` — from Add filters popover (no-op)
+- `REPORT MESSAGE`
+
+**Results** per #47:
+- Tabs: `Details` (active only — no Summary tab for this report)
+- Table columns: `UNIT`, `TENANT`, `CURRENT RENT`, `LAST PAYMENT`, `TOTAL`, `Aged balances` group bar (`0-30 DAYS`, `31-60 DAYS`, `61-90 DAYS`, `91+ DAYS`)
+- Property group: `Sample property`
+- Row 1:
+  - UNIT: `TRAINING-05` (may wrap awkwardly in narrow column — `whitespace-nowrap` or allow wrap; match #47's `TRAINI` / `NG-05` wrap if column is narrow)
+  - TENANT: `Practice tenant`
+  - CURRENT RENT: `0.00`
+  - LAST PAYMENT: `$750.00` / `25 days` / `11/5/2026` (three lines, styled per #47)
+  - TOTAL: `450.00`
+  - 0-30 DAYS: `450.00` (blue link — click is no-op, but testid present for Lesson 13 step)
+  - 31-60 DAYS: `0.00`
+  - 61-90 DAYS: `0.00`
+  - 91+ DAYS: `0.00`
+- Subtotal: `Total for Sample property` | `$450.00` | `$450.00` | `$0.00` | `$0.00` | `$0.00`
+- Match count: `1 match`
+
+**Computation** (`computeDelinquentTenants(leases, tenants, asOfDate)`):
+- For each lease with positive ledger balance:
+  - `balance = sum(charge amounts) - sum(payment amounts)`
+  - `daysPastDue = asOfDate - earliestUnpaidChargeDate` (or per-charge aging, simpler: age the whole balance from the last charge date)
+  - For lease-training-05: charge 11/1/2026, payment 11/5/2026, balance $450 → age from 11/1/2026 to 11/30/2026 = 29 days → 0-30 DAYS bucket
+  - `currentRent`: compute from current month's charges minus payments; for this case → `0.00` (all November rent accounted in aging)
+  - `lastPayment`: most recent payment transaction → amount, days ago, date
+
+### 9. Practice presets
+
+All 5 Reports lessons use `default` preset — Reports don't mutate data, only filters. No new presets needed.
+
+However, the "default" reports state matters for landing:
+- `/reports` → Favorites view, `Rent roll` favorited
+- `/reports/rent-roll` → filter defaults, **no results until Run**
+- `/reports/cash-flow-statement` → filter defaults, **no results until Run**
+- `/reports/unpaid-bills-by-property` → filter defaults (Sample property, Sample vendor, Custom date 11/30/2026, Inactive properti...), **no results until Run**
+- `/reports/delinquent-tenants` → filter defaults, **no results until Run**
+
+Report filter state is **local component state**, NOT persisted to `useAppStore`. Reloading resets filters to default. This matches "screenshot-faithful on arrival" behavior.
+
+### 10. Five Reports lessons — `src/data/reportsLessons.ts`
+
+**Lesson 9 — `reports-search-rent-roll`**
+- Module: reports
+- Title: `"Search and run the Rent roll report"`
+- Objective: `"Search 'rent roll' in Reports, run the report, inspect Balance Due, and switch to Summary."`
+- Starting route: `/dashboard`
+- Preset: `default`
+- Steps:
+  1. `nav.sidebar.reports` — click — "Open **Reports** in the left sidebar." — hint: "Reports is near the bottom of the primary sidebar list."
+  2. `reports.catalog.input.search` — input, expectedValue: `rent roll` — "Type **rent roll** in the report search bar." — hint: "Search bar at the top of the Reports page."
+  3. `reports.catalog.item.rent-roll` — click — "Click the **Rent roll** result." — hint: "Yellow-starred report card in the right column."
+  4. `reports.common.action.run-report` — click — "Click **Run report** to load the details table." — hint: "Green button at the bottom-right of the filter card."
+  5. `reports.rent-roll.results.tab.summary` — click — "Switch to the **Summary** tab." — hint: "Tab above the results table, next to Details."
+
+**Lesson 10 — `reports-run-cash-flow`**
+- Title: `"Run a monthly cash flow statement"`
+- Objective: `"Find Cash flow statement, filter to Last Month, Month interval, Cash basis, and run the report."`
+- Starting route: `/reports`
+- Preset: `default`
+- Steps:
+  1. `reports.catalog.input.search` — input, expectedValue: `cash flow` — "Type **cash flow** in the report search bar." — hint: "Search bar at the top."
+  2. `reports.catalog.item.cash-flow-statement` — click — "Click **Cash flow statement** (not the consolidated version)." — hint: "First result in the right column."
+  3. `reports.cash-flow.select.date-range` — select, expectedValue: `Last Month` — "Set DATE RANGE to **Last Month**." — hint: "Second dropdown in the filter form."
+  4. `reports.cash-flow.select.interval` — select, expectedValue: `Month` — "Set INTERVAL to **Month**." — hint: "Fourth dropdown."
+  5. `reports.common.action.run-report` — click — "Click **Run report**." — hint: "Green button bottom-right."
+  6. `reports.cash-flow.results.row.net-income` — click — "Click the **Net Income** row in the results to acknowledge it." — hint: "First row under Operating activities."
+
+**Lesson 11 — `reports-unpaid-bills-empty`**
+- Title: `"Troubleshoot an empty Unpaid bills report"`
+- Objective: `"Configure Unpaid bills by property filters to see the empty-results alert."`
+- Starting route: `/reports/unpaid-bills-by-property`
+- Preset: `default`
+- Steps:
+  1. `reports.unpaid-bills.select.vendor` — click — "Open the **VENDOR** dropdown." — hint: "Second dropdown in the filter form, currently shows Sample vendor (1)."
+  2. `reports.unpaid-bills.select.vendor.option-buildium` — click — "Deselect Sample vendor and select **Buildium** instead." — hint: "Check the Buildium checkbox; uncheck Sample vendor."
+  3. `reports.common.action.run-report` — click — "Click **Run report** to see the empty-result alert." — hint: "Green button bottom-right."
+  4. `reports.unpaid-bills.alert.no-results` — click — "Read the red banner: **Your selection did not produce any results...** Click it to acknowledge." — hint: "Banner appears where the results table would be."
+
+**Lesson 12 — `reports-export-pdf`**
+- Title: `"Export Unpaid bills by property to Portrait PDF"`
+- Objective: `"Run Unpaid bills by property for Sample vendor as of 11/30/2026, open Export, choose PDF - Portrait, and preview the exported document."`
+- Starting route: `/reports/unpaid-bills-by-property`
+- Preset: `default`
+- Steps:
+  1. `reports.unpaid-bills.select.vendor` — click — "Open the **VENDOR** dropdown." — hint: "Ensure Sample vendor is selected, not Buildium."
+  2. `reports.unpaid-bills.select.vendor.option-sample-vendor` — click — "Select **Sample vendor** (uncheck Buildium if needed)." — hint: "Checkbox for Sample vendor in the dropdown."
+  3. `reports.common.action.run-report` — click — "Click **Run report** to load the $75 bill." — hint: "Green button."
+  4. `reports.common.action.export` — click — "Open the **Export** menu." — hint: "Button to the left of Run report."
+  5. `reports.common.export-option.pdf-portrait` — click — "Click **PDF - Portrait (.pdf)**." — hint: "First option in the export menu, with a red PDF icon."
+  6. `reports.export-modal.preview` — click — "The **Export report** dialog opens with a PDF preview. Click the preview to acknowledge." — hint: "Right side of the dialog shows the rendered PDF page."
+  7. `reports.export-modal.action.cancel` — click — "Click **Cancel** to close the preview." — hint: "Link at the bottom-left of the left column."
+
+**Lesson 13 — `reports-delinquent-aging`**
+- Title: `"Verify tenant balance aging in Delinquent tenants"`
+- Objective: `"Run Delinquent tenants for unit TRAINING-05 as of 11/30/2026 to confirm the $450 balance sits in 0-30 DAYS."`
+- Starting route: `/reports/delinquent-tenants`
+- Preset: `default`
+- Steps:
+  1. `reports.common.action.run-report` — click — "Click **Run report** to load the aging table." — hint: "Green button at the bottom of the filter form."
+  2. `reports.delinquent.results.row.training-05.aging-0-30` — click — "Click the **450.00** value in the **0-30 DAYS** column to confirm the balance is in the current aging bucket." — hint: "Blue link in the middle of the row."
+
+### 11. Files
+
+**New:**
+```
+src/data/reportCatalog.ts
+src/data/cashFlowRecords.ts
+src/data/reportsLessons.ts
+src/utils/reportComputations.ts
+src/components/domain/reports/ReportFilterCard.tsx
+src/components/domain/reports/ReportResultsCard.tsx
+src/components/domain/reports/ReportCatalogDirectory.tsx
+src/components/domain/reports/ExportReportDialog.tsx
+src/components/domain/reports/UnpaidBillsPdfPreview.tsx
+src/pages/reports/ReportsCatalogPage.tsx
+src/pages/reports/RentRollReportPage.tsx
+src/pages/reports/CashFlowReportPage.tsx
+src/pages/reports/UnpaidBillsReportPage.tsx
+src/pages/reports/DelinquentTenantsReportPage.tsx
+```
+
+**Modified (additive):**
+- `src/data/units.ts` — `unit-a.marketRent`: 1100 → 1350 (see Pre-flight)
+- `src/data/seed.ts` — add `reportCatalog`, `cashFlowRecords`
+- `src/data/practiceLessons.ts` — merge `REPORTS_LESSONS` into `PRACTICE_LESSONS`
+- `src/store/useAppStore.ts` — add `reportFavorites: string[]` slice + `toggleReportFavorite(reportId)` mutation (initial value: `['rep-rent-roll']`)
+- `src/screens/registry.ts` — register 5 new routes (`/reports`, `/reports/rent-roll`, `/reports/cash-flow-statement`, `/reports/unpaid-bills-by-property`, `/reports/delinquent-tenants`)
+- `src/index.css` — add `@media print` rules for the PDF preview
+- `README.md` — document Reports module + how report computations work
+
+**Do NOT modify:**
+- `src/components/layout/Sidebar.tsx`
+- Chunk 1–4 primitives
+- `usePracticeValidator`, `SpotlightOverlay`, `LessonDrawer`, `LessonCatalogModal`, `PracticeModeBar`, `PracticeModeProvider`
+- Any existing lesson in `RENTALS_LESSONS` or `ACCOUNTING_LESSONS`
+
+### 12. Required `data-testid` targets
+
+```
+nav.sidebar.reports                           (existing — verify)
+
+reports.catalog.header.title
+reports.catalog.tab.individual
+reports.catalog.tab.batched
+reports.catalog.action.settings
+reports.catalog.input.search
+reports.catalog.input.search-clear
+reports.catalog.directory
+reports.catalog.category.favorites
+reports.catalog.category.custom-reports
+reports.catalog.category.financial
+reports.catalog.category.rental
+reports.catalog.category.property
+reports.catalog.category.transaction
+reports.catalog.category.compliance
+reports.catalog.category.task
+reports.catalog.category.administrative
+reports.catalog.item.rent-roll
+reports.catalog.item.cash-flow-statement
+reports.catalog.item.cash-flow-statement-consolidated
+reports.catalog.item.unpaid-bills-by-property
+reports.catalog.item.unpaid-bills-by-vendor
+reports.catalog.item.delinquent-tenants
+
+reports.common.action.help-article
+reports.common.action.add-filters
+reports.common.action.customize
+reports.common.action.save-custom
+reports.common.action.export
+reports.common.action.run-report
+reports.common.input.report-message
+reports.common.export-option.pdf-portrait
+reports.common.export-option.pdf-landscape
+reports.common.export-option.excel
+reports.common.export-option.csv
+
+reports.rent-roll.header.breadcrumb
+reports.rent-roll.header.subtitle
+reports.rent-roll.select.property
+reports.rent-roll.select.unit
+reports.rent-roll.select.as-of
+reports.rent-roll.input.as-of-date
+reports.rent-roll.select.lease-status
+reports.rent-roll.checkbox.fixed
+reports.rent-roll.checkbox.at-will
+reports.rent-roll.checkbox.outstanding
+reports.rent-roll.checkbox.zero
+reports.rent-roll.checkbox.credit
+reports.rent-roll.results.tab.details
+reports.rent-roll.results.tab.summary
+reports.rent-roll.results.table
+reports.rent-roll.results.row.unit-a
+reports.rent-roll.results.row.unit-b
+reports.rent-roll.results.summary.market-rent
+reports.rent-roll.results.summary.rent
+
+reports.cash-flow.header.breadcrumb
+reports.cash-flow.header.subtitle
+reports.cash-flow.select.property
+reports.cash-flow.select.unit
+reports.cash-flow.select.date-range
+reports.cash-flow.input.from-date
+reports.cash-flow.input.to-date
+reports.cash-flow.select.interval
+reports.cash-flow.radio.cash
+reports.cash-flow.radio.accrual
+reports.cash-flow.checkbox.show-net-income
+reports.cash-flow.results.table
+reports.cash-flow.results.row.net-income
+reports.cash-flow.results.row.net-cash-operating
+reports.cash-flow.results.row.net-increase
+reports.cash-flow.results.row.cash-start
+reports.cash-flow.results.row.cash-end
+
+reports.unpaid-bills.header.breadcrumb
+reports.unpaid-bills.header.subtitle
+reports.unpaid-bills.select.property
+reports.unpaid-bills.select.vendor
+reports.unpaid-bills.select.vendor.option-buildium
+reports.unpaid-bills.select.vendor.option-sample-vendor
+reports.unpaid-bills.select.as-of
+reports.unpaid-bills.input.as-of-date
+reports.unpaid-bills.select.include
+reports.unpaid-bills.alert.no-results
+reports.unpaid-bills.results.tab.details
+reports.unpaid-bills.results.tab.summary
+reports.unpaid-bills.results.table
+reports.unpaid-bills.results.row.bill-1
+
+reports.delinquent.header.breadcrumb
+reports.delinquent.header.subtitle
+reports.delinquent.select.property
+reports.delinquent.select.unit
+reports.delinquent.select.as-of
+reports.delinquent.input.as-of-date
+reports.delinquent.select.tenant-status
+reports.delinquent.checkbox.phone
+reports.delinquent.checkbox.email
+reports.delinquent.checkbox.balance-details
+reports.delinquent.results.table
+reports.delinquent.results.row.training-05
+reports.delinquent.results.row.training-05.aging-0-30
+reports.delinquent.results.row.training-05.aging-31-60
+reports.delinquent.results.summary.total-row
+
+reports.export-modal
+reports.export-modal.action.close
+reports.export-modal.select.orientation
+reports.export-modal.select.scale
+reports.export-modal.checkbox.show-grid-lines
+reports.export-modal.action.export
+reports.export-modal.action.cancel
+reports.export-modal.alert.no-results
+reports.export-modal.preview
+reports.export-modal.preview.toolbar
+reports.export-modal.preview.page
+reports.export-modal.preview.action.print
+reports.export-modal.preview.action.zoom-in
+reports.export-modal.preview.action.zoom-out
+```
+
+### 13. Out of scope
+
+- `Batched reports` tab content
+- `Report settings` modal
+- `Customize` and `Save as custom report` modals
+- Excel and CSV export (menu items render, no-op)
+- `PDF - Landscape` behavior (renders, no-op — only Portrait works via Preview)
+- Real PDF.js library — use HTML/CSS replica + `window.print()`
+- Charts or graphs in Cash flow statement
+- Report scheduling, sharing, or email delivery
+- Printing a report via the print icon (renders, no-op)
+- Row drill-down in reports (rent cells are clickable buttons but no destination)
+- Unimplemented reports (`cash-flow-statement-consolidated`, `unpaid-bills-by-vendor`) — route to `<PlaceholderPage>`
+- Any global search behavior in the top bar
+
+## Acceptance checks
+
+1. `npm install && npm run dev` works. Zero TS/console/build errors. All existing unit tests still pass.
+2. All Chunk 1–4 acceptance checks still pass (smoke: Rent roll, Lease Ledger, Banking, Deposit flow, Bills flow, all 8 existing lessons).
+3. Navigate to `/reports` — shows Reports Catalog. Left column has all 10 categories. Right pane shows `Favorite reports` with `Rent roll` card. Search bar present.
+4. Type `rent roll` in search — right pane filters to 1 card. Click it → navigates to `/reports/rent-roll`.
+5. On `/reports/rent-roll`:
+   - Filter form matches #22 (7 field labels, 5 checkboxes, REPORT MESSAGE input)
+   - No results shown
+   - Click `Run report` → results card appears with `Details` tab active
+   - Table matches #22 (Unit A, Unit B with correct columns)
+   - Click `Summary` tab → matches #23: `Market rent $2,500.00`, `Rent $2,250.00`
+6. Navigate to `/reports/cash-flow-statement`:
+   - Filter form matches #11
+   - Change `DATE RANGE` to `Last Month` (auto-fills 11/1–11/30)
+   - Change `INTERVAL` to `Month`
+   - Click `Run report` → results match #34: `Net Income $1,495.95`, `Cash as of period start $6,650.00`, `Cash as of period end $8,145.95`
+7. Navigate to `/reports/unpaid-bills-by-property`:
+   - Filter form matches #54 (Property=Sample property, Vendor=Sample vendor (1), As of=Custom date 11/30/2026, Include=Inactive properti... (1))
+   - No results shown
+   - Click `Run report` → results match #55: 1 row `11/18/2026 Sample vendor MC-102 Practice repair - leave unpaid 11/25/2026 $75.00 ... 75.00`
+   - Click `Summary` tab → totals match #58
+8. On same page, change `VENDOR` from Sample vendor to Buildium, click `Run report` → no-results alert appears matching #36. `Export` menu opens with disabled options.
+9. Reset vendor back to Sample vendor, click `Run report`. Click `Export` → menu shows icons. Click `PDF - Portrait (.pdf)` → Export dialog opens with PDF preview matching #58.
+10. In Export dialog: preview page shows `Buildium Sandbox`, `Unpaid Bills By Property`, `For Sample property`, `As of 11/30/2026`, `$75.00` in 1-30 Days column. Click `Export` (does `window.print()`) — verify via devtools that print CSS hides everything except the PDF page. Click `Cancel` → dialog closes.
+11. Navigate to `/reports/delinquent-tenants`:
+    - Filter form matches #46 (Property=Sample property, Unit=TRAINING-05 (1), As of=Custom date 11/30/2026, Tenant Status=Active (1))
+    - Click `Run report` → results match #47: UNIT=TRAINING-05, TENANT=Practice tenant, CURRENT RENT=0.00, LAST PAYMENT=$750.00/25 days/11/5/2026, TOTAL=450.00, 0-30 DAYS=450.00, other buckets=0.00
+12. Practice Mode Lesson 9 (`reports-search-rent-roll`): preset default. Starts on `/dashboard`. Walks steps 1–5. Completes.
+13. Practice Mode Lesson 10 (`reports-run-cash-flow`): preset default. Starts on `/reports`. Walks steps 1–6. Completes.
+14. Practice Mode Lesson 11 (`reports-unpaid-bills-empty`): preset default. Starts on `/reports/unpaid-bills-by-property`. User changes vendor to Buildium, runs, sees no-results alert. Completes.
+15. Practice Mode Lesson 12 (`reports-export-pdf`): preset default. User re-selects Sample vendor, runs, exports PDF Portrait, sees preview, cancels. Completes.
+16. Practice Mode Lesson 13 (`reports-delinquent-aging`): preset default. Runs report, clicks 0-30 Days cell. Completes.
+17. Lesson Catalog modal shows **13 lessons** (4 Rentals + 4 Accounting + 5 Reports). Reports tab populated.
+18. `Sidebar.tsx` still has zero hardcoded routes. All new routes via `registry.ts`.
+19. All 8 prior lessons (Rentals + Accounting) still complete end-to-end after Chunk 5 (spot-check Lesson 2 and Lesson 6).
+20. `document.querySelectorAll('[data-testid^="reports."]').length >= 80`.
+
+## Output format — exactly this
+
+1. **Pre-flight**: numbered assumptions
+2. **File list**: created/modified
+3. **Code**: full file contents
+4. **Acceptance results**: 20 checks, `PASS`/`FAIL` + one line each
+5. **Deviations**: any departures + why
+6. **Report computation spot-check** — paste the output of:
+   ```js
+   // In devtools console on /reports/rent-roll after Run, on Summary tab:
+   console.log({
+     marketRent: document.querySelector('[data-testid="reports.rent-roll.results.summary.market-rent"]')?.textContent,
+     rent: document.querySelector('[data-testid="reports.rent-roll.results.summary.rent"]')?.textContent,
+   });
+   // Expected: { marketRent: 'Market rent $2,500.00', rent: 'Rent $2,250.00' }
+   ```
+   If marketRent shows `$2,250.00` instead of `$2,500.00`, note it under Deviations (means the seed adjustment was skipped).
+7. **PDF print verification** — paste the printed HTML content (or screenshot description) after clicking Export in the dialog. Confirm only the PDF page renders in print preview.
+8. **Validator proof** — for Lessons 11 and 12 (the two that exercise empty-state and export flows), paste `window.__practiceValidatorLog` filtered to those lessons' ids. Show at least one `matched: false` and one `matched: true` per lesson.
+9. **Practice progress JSON** — after completing all 13 lessons, paste `localStorage.getItem('buildium-tutorial:practice-progress:v1')`. `completedLessonIds` should have all 13.
+10. **Ready for Chunk 6**: `yes`/`no` + blockers
+
+Start with Pre-flight, then File list, then Code.

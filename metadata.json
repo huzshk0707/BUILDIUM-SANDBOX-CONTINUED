@@ -1,0 +1,8 @@
+{
+  "name": "Remix Buildium Training Sandbox",
+  "description": "Interactive Buildium training sandbox with Live Mode and guided Practice Mode lessons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
