@@ -1,8 +1,7 @@
-# Builder Prompt Inbox — Phase 9B
+# Builder Prompt Inbox — Final release completion
 
-Active application: BUILD-GIT-SANDBOX (private main). Instructions-only branch; do not checkout or merge for development. Public continued repository is a prompt mirror only.
+Current authorized mandate: [Complete 9B, 9C and 9D through production-ready private training release](./phase-09-final-release.md).
 
-Current authorized prompt: [Phase 9B — Remap all 96 assignments](./phase-09b.md).
-Phase 9A merged at 4a99d15b6d25e3728ed180fb9d2edd16973ced02. Verify post-merge CI 49420394122 before implementation. Use exact approved private master ZIP, never publish it. Preserve previous versions. Stop after 9B; open implementation PR unmerged.
+Continue BUILD-GIT-SANDBOX branch feat/phase-9b-master-assignments, draft PR #9. Verify latest head. No pause after 9B or 9C unless a genuine blocker prevents continuing. Final independent review before merge. Private database PR #8 is download-only and must remain unmerged. Public continued repo is instructions only.
 
-Archive: [8C](./phase-08c.md), [8D](./phase-08d.md), [8E](./phase-08e.md), [9A](./phase-09a.md). Final supporting documents and two-mode release remain 9C and 9D.
+Prior detailed instructions remain applicable except phase stop: [9B](./phase-09b.md), [9A](./phase-09a.md), [8E](./phase-08e.md), [8D](./phase-08d.md), [8C](./phase-08c.md).
